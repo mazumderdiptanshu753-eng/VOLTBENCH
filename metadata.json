@@ -1,0 +1,6 @@
+{
+  "name": "VoltBench",
+  "description": "Free interactive electrical circuit designer and live real-time simulator with oscilloscope, animated current flow, and preset lab circuits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
