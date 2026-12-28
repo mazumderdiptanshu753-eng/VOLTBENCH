@@ -9,6 +9,7 @@ import {
   Save,
   Trash2,
   Upload,
+  X,
   Zap,
 } from 'lucide-react';
 import { COMPONENT_CATALOG, LED_SPECS } from '../data/catalog';
@@ -38,6 +39,7 @@ interface InspectorPanelProps {
   onOpenReportModal: () => void;
   onExportJson: () => void;
   onImportJson: () => void;
+  onClose?: () => void;
 }
 
 const PIN_LABELS: Partial<Record<CircuitComponent['type'], string[]>> = {
@@ -128,6 +130,7 @@ export function InspectorPanel({
   onOpenReportModal,
   onExportJson,
   onImportJson,
+  onClose,
 }: InspectorPanelProps) {
   const meta = selectedComponent ? COMPONENT_CATALOG[selectedComponent.type] : null;
   const reading = selectedComponent ? snapshot?.components[selectedComponent.id] : undefined;
@@ -149,7 +152,22 @@ export function InspectorPanel({
       : 0;
 
   return (
-    <aside className="lab-scroll flex h-full w-[268px] shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0e131e]">
+    <aside className="lab-scroll flex h-full w-full shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0e131e]">
+      {onClose && (
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-4 lg:hidden dark:border-slate-800">
+          <span className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            Inspector &amp; Multimeter
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close inspector"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {selectedComponent && meta ? (
         <div className="flex flex-col gap-5 p-4">
           {/* Header */}
@@ -248,12 +266,21 @@ export function InspectorPanel({
                   })}
                 </div>
               )}
-              {reading?.warning && (
-                <div className="col-span-2 flex items-start gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{reading.warning}</span>
-                </div>
-              )}
+              {reading?.warning && (() => {
+                const isSevere = /short|blown|tripped|exceeds 5v|exceeds.*rating|over-current/i.test(reading.warning) && !/flip led|¼w/i.test(reading.warning);
+                return (
+                  <div
+                    className={`col-span-2 flex items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
+                      isSevere
+                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                        : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{reading.warning}</span>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

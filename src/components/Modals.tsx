@@ -38,11 +38,11 @@ export function PresetsModal({ onClose, onSelectPreset }: PresetsModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
+        className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
@@ -136,11 +136,11 @@ export function SavedModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
+        className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
@@ -257,11 +257,11 @@ export function GuideModal({ onClose }: GuideModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
+        className="lab-scroll max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
@@ -357,14 +357,14 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[84vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
+        className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111827]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Lab Report, BOM &amp; Netlist
@@ -383,7 +383,7 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-2.5 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 sm:px-5 dark:border-slate-800">
           <div className="flex items-center gap-1">
             {(
               [
@@ -453,14 +453,15 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
           </div>
         </div>
 
-        <div className="lab-scroll flex-1 overflow-y-auto p-5">
+        <div className="lab-scroll flex-1 overflow-auto p-4 sm:p-5">
           {tab === 'bom' && (
             bomRows.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
                 Canvas is empty. Add components to generate a Bill of Materials.
               </div>
             ) : (
-              <table className="w-full text-left text-xs">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[460px] text-left text-xs">
                 <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   <tr>
                     <th className="pb-2 pr-3">Component</th>
@@ -482,6 +483,7 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
                   ))}
                 </tbody>
               </table>
+              </div>
             )
           )}
 
@@ -491,7 +493,8 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
                 Canvas is empty. Add components to inspect live readings.
               </div>
             ) : (
-              <table className="w-full text-left text-xs">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[480px] text-left text-xs">
                 <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   <tr>
                     <th className="pb-2 pr-3">Label</th>
@@ -515,6 +518,7 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
                   ))}
                 </tbody>
               </table>
+              </div>
             )
           )}
 

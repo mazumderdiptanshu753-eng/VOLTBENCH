@@ -200,16 +200,25 @@ export function Oscilloscope({
     return closest;
   }, [hoverX, visibleSamples, tStart, tEnd, plotW]);
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+  const updateHoverAtClientX = (clientX: number) => {
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const normX = ((e.clientX - rect.left) / rect.width) * width;
+    const normX = ((clientX - rect.left) / rect.width) * width;
     if (normX >= padL && normX <= width - padR) {
       setHoverX(normX);
     } else {
       setHoverX(null);
     }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    updateHoverAtClientX(e.clientX);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<SVGSVGElement>) => {
+    const t = e.touches[0];
+    if (t) updateHoverAtClientX(t.clientX);
   };
 
   const handleExportCsv = () => {
@@ -236,8 +245,8 @@ export function Oscilloscope({
   return (
     <div className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0e131e]">
       {/* Header ribbon */}
-      <div className="flex h-9 items-center justify-between gap-3 border-b border-slate-200/80 px-3 dark:border-slate-800/80">
-        <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
+      <div className="no-scrollbar flex h-9 items-center justify-between gap-2 overflow-x-auto border-b border-slate-200/80 px-2.5 sm:gap-3 sm:px-3 dark:border-slate-800/80">
+        <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onToggleOpen}
@@ -251,7 +260,10 @@ export function Oscilloscope({
 
           {probedComponents.length === 0 ? (
             <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-              Select a component and press <kbd className="font-mono">P</kbd> or click &ldquo;Probe in Oscilloscope&rdquo; to trace live waveforms.
+              <span className="hidden sm:inline">
+                Select a component and press <kbd className="font-mono">P</kbd> or click &ldquo;Probe in Oscilloscope&rdquo; to trace live waveforms.
+              </span>
+              <span className="sm:hidden">No active probes</span>
             </span>
           ) : (
             <div className="flex items-center gap-3.5">
@@ -376,14 +388,16 @@ export function Oscilloscope({
 
       {/* Waveform plot */}
       {isOpen && (
-        <div className="relative h-[156px] w-full px-2 py-1">
+        <div className="relative h-[126px] w-full px-1.5 py-1 sm:h-[156px] sm:px-2">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="none"
-            className="h-full w-full cursor-crosshair"
+            className="h-full w-full cursor-crosshair touch-none"
             onMouseMove={handleMouseMove}
             onMouseLeave={() => setHoverX(null)}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={() => setHoverX(null)}
           >
             {/* Horizontal grid lines */}
             {[0, 0.25, 0.5, 0.75, 1].map((frac) => {

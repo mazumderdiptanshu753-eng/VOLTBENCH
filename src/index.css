@@ -13,12 +13,23 @@
     height: 100%;
     width: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Precision thin scrollbars for side panels */
@@ -44,7 +55,7 @@
 input[type="range"].lab-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
+  height: 5px;
   border-radius: 9999px;
   background: rgba(148, 163, 184, 0.28);
   outline: none;
@@ -53,13 +64,23 @@ input[type="range"].lab-slider {
 input[type="range"].lab-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 9999px;
   background: #06b6d4;
   border: 2px solid #0b0f17;
   cursor: pointer;
   transition: transform 120ms ease;
+}
+
+@media (pointer: coarse) {
+  input[type="range"].lab-slider {
+    height: 6px;
+  }
+  input[type="range"].lab-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
 }
 
 input[type="range"].lab-slider::-webkit-slider-thumb:hover {

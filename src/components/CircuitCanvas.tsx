@@ -2337,14 +2337,14 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
     return (
       <div
         ref={containerRef}
-        className="relative h-full w-full overflow-hidden select-none"
+        className="relative h-full w-full overflow-hidden select-none touch-none"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas
           ref={canvasRef}
-          className={`block h-full w-full ${cursorClass}`}
+          className={`block h-full w-full touch-none ${cursorClass}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -2353,18 +2353,20 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
         />
 
         {/* Subtle coordinate & active tool hint in bottom right */}
-        <div className="pointer-events-none absolute right-3 bottom-3 flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+        <div className="pointer-events-none absolute right-2.5 bottom-2.5 flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-500 sm:right-3 sm:bottom-3 sm:gap-2.5 sm:text-[11px] dark:text-slate-400">
           {wireStart && (
             <span className="text-cyan-600 dark:text-cyan-400">
-              Click end point · Shift flips elbow · Esc cancels
+              <span className="hidden sm:inline">Click end point · Shift flips elbow · Esc cancels</span>
+              <span className="sm:hidden">Tap end pin</span>
             </span>
           )}
           {toolMode === 'place' && placingType && (
             <span className="text-cyan-600 dark:text-cyan-400">
-              Click to place {COMPONENT_CATALOG[placingType].shortName} · R rotates
+              <span className="hidden sm:inline">Click to place {COMPONENT_CATALOG[placingType].shortName} · R rotates</span>
+              <span className="sm:hidden">Tap to place {COMPONENT_CATALOG[placingType].shortName}</span>
             </span>
           )}
-          <span>
+          <span className="hidden sm:inline">
             X:{Math.round(mouseWorld.x)} Y:{Math.round(mouseWorld.y)}
           </span>
         </div>

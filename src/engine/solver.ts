@@ -1097,14 +1097,32 @@ export function stepCircuitSimulation(
       addPinCurrent(pins[0], -current);
       addPinCurrent(pins[1], current);
       let warning: string | undefined;
-      if (c.type === 'led' && current > 0.045) {
-        warning = `Over-current (${(current * 1000).toFixed(0)} mA)`;
-        faults.push({
-          id: `led-${c.id}`,
-          severity: current > 0.12 ? 'error' : 'warning',
-          componentId: c.id,
-          message: `${c.label}: Current ${(current * 1000).toFixed(0)} mA exceeds typical 20 mA rating.`,
-        });
+      if (c.type === 'led') {
+        if (current > 0.03) {
+          warning = `Over-current (${(current * 1000).toFixed(0)} mA)`;
+          faults.push({
+            id: `led-${c.id}`,
+            severity: current > 0.12 ? 'error' : 'warning',
+            componentId: c.id,
+            message: `${c.label}: Current ${(current * 1000).toFixed(0)} mA exceeds typical 20 mA rating.`,
+          });
+        } else if (vDrop < -5.0) {
+          warning = `Reverse voltage (${vDrop.toFixed(1)} V) — exceeds 5V rating`;
+          faults.push({
+            id: `led-rev-${c.id}`,
+            severity: 'error',
+            componentId: c.id,
+            message: `${c.label}: Reverse voltage ${vDrop.toFixed(1)} V exceeds typical 5 V LED rating. Flip LED polarity.`,
+          });
+        } else if (vDrop < -0.5) {
+          warning = 'Reverse biased — flip LED polarity';
+          faults.push({
+            id: `led-rev-${c.id}`,
+            severity: 'warning',
+            componentId: c.id,
+            message: `${c.label}: Reverse biased (${vDrop.toFixed(1)} V). Flip LED polarity to light it.`,
+          });
+        }
       }
       readings[c.id] = { voltage: vDrop, current, power: vDrop * current, pinVoltages: pinV, warning };
       continue;
@@ -1287,7 +1305,19 @@ export function stepCircuitSimulation(
       }
     }
 
-    readings[c.id] = { voltage: vDrop, current, power: vDrop * current, pinVoltages: pinV, warning };
+    const power = vDrop * current;
+    if (c.type === 'resistor' && Math.abs(power) > 0.25) {
+      const mw = Math.abs(power) >= 1 ? `${Math.abs(power).toFixed(2)} W` : `${(Math.abs(power) * 1000).toFixed(0)} mW`;
+      warning = `High power (${mw}) — exceeds ¼W rating`;
+      faults.push({
+        id: `pwr-${c.id}`,
+        severity: Math.abs(power) > 0.5 ? 'error' : 'warning',
+        componentId: c.id,
+        message: `${c.label}: Dissipating ${mw} (exceeds standard ¼W resistor rating).`,
+      });
+    }
+
+    readings[c.id] = { voltage: vDrop, current, power, pinVoltages: pinV, warning };
   }
 
   if (autoGround && vSources.length > 0) {

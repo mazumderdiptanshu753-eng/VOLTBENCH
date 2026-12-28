@@ -876,23 +876,23 @@ export function Circuit3DView({
   }, []);
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden touch-none">
       {/* Isolated WebGL mount container */}
-      <div ref={mountRef} className="h-full w-full" />
+      <div ref={mountRef} className="h-full w-full touch-none" />
 
       {/* Minimal top-left spec badge when hovering or wiring */}
       {(hoveredLabel || toolMode === 'wire') && (
-        <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800 shadow-xs dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
+        <div className="pointer-events-none absolute top-3 left-3 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-800 shadow-xs sm:text-xs dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
           {toolMode === 'wire'
             ? wiringFrom
-              ? 'Click destination pin on the 3D board to finish wire'
-              : 'Wire mode: click any glowing cyan pin to start'
+              ? 'Tap destination pin to finish wire'
+              : 'Wire mode: tap any glowing cyan pin'
             : hoveredLabel}
         </div>
       )}
 
       {/* Collapsible Unified Bottom-Center Camera Dock (no backdrop-blur over WebGL) */}
-      <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
+      <div className="absolute bottom-2.5 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-0.5 sm:bottom-3 sm:gap-1">
         <button
           type="button"
           onClick={() => setDockOpen((v) => !v)}
@@ -902,26 +902,26 @@ export function Circuit3DView({
           {dockOpen ? 'Hide Controls' : 'Camera'}
         </button>
         {dockOpen && (
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white/95 px-2.5 py-1.5 shadow-sm dark:border-slate-700 dark:bg-slate-900/95">
+          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-300 bg-white/95 px-2 py-1 shadow-sm sm:gap-1.5 sm:px-2.5 sm:py-1.5 dark:border-slate-700 dark:bg-slate-900/95">
             {(
               [
                 ['iso', '3D Iso'],
                 ['top', 'Top'],
                 ['front', 'Front'],
-                ['fit', 'Fit Board'],
+                ['fit', 'Fit'],
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => applyCameraPreset(key)}
-                className="rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-cyan-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-cyan-300 whitespace-nowrap"
+                className="rounded px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-cyan-700 sm:py-1 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-cyan-300 whitespace-nowrap"
               >
                 {label}
               </button>
             ))}
-            <span className="mx-1 h-4 w-px bg-slate-300 dark:bg-slate-700" />
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <span className="mx-0.5 hidden h-4 w-px bg-slate-300 md:inline-block dark:bg-slate-700" />
+            <span className="hidden text-[10px] text-slate-500 whitespace-nowrap md:inline dark:text-slate-400">
               Drag to orbit · Scroll to zoom · Click switch to flip
             </span>
           </div>
