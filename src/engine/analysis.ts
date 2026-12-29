@@ -131,8 +131,7 @@ function buildTopology(circuit: CircuitData, refSourceId?: string) {
         (c) =>
           c.type === 'battery' ||
           c.type === 'ac_source' ||
-          c.type === 'square_source' ||
-          c.type === 'triangle_source'
+          c.type === 'square_source'
       );
     if (refSrc) {
       const pins = compPins.get(refSrc.id);
@@ -241,7 +240,6 @@ export const SWEEPABLE_SOURCE_TYPES = new Set<CircuitComponent['type']>([
   'battery',
   'ac_source',
   'square_source',
-  'triangle_source',
   'vcc',
 ]);
 
@@ -358,7 +356,6 @@ export function runAcBodeSweep(
       c.type === 'battery' ||
       c.type === 'ac_source' ||
       c.type === 'square_source' ||
-      c.type === 'triangle_source' ||
       c.type === 'vcc' ||
       c.type === 'clock' ||
       c.type === 'logic_in'
@@ -428,7 +425,6 @@ export function runAcBodeSweep(
         c.type === 'battery' ||
         c.type === 'ac_source' ||
         c.type === 'square_source' ||
-        c.type === 'triangle_source' ||
         c.type === 'vcc' ||
         c.type === 'clock' ||
         c.type === 'logic_in' ||
@@ -714,7 +710,6 @@ export function generateMatlabScript(
       c.type === 'battery' ||
       c.type === 'ac_source' ||
       c.type === 'square_source' ||
-      c.type === 'triangle_source' ||
       c.type === 'vcc'
   );
   const matSize = Math.max(1, nodeCount + vSources.length);

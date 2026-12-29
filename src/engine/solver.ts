@@ -1,4 +1,4 @@
-import { LED_SPECS } from '../data/catalog';
+import { COMPONENT_CATALOG, LED_SPECS } from '../data/catalog';
 import { getComponentPins, pointKey } from './geometry';
 import type {
   CircuitComponent,
@@ -345,7 +345,8 @@ export function stepCircuitSimulation(
   const safeDt = Math.max(1e-5, Math.min(0.05, dt));
   state.simTime += safeDt;
 
-  const { components, wires } = circuit;
+  const components = circuit.components.filter((c) => Boolean(COMPONENT_CATALOG[c.type]));
+  const { wires } = circuit;
   const uf = new UnionFind();
 
   const compPins = new Map<string, string[]>();
@@ -390,8 +391,7 @@ export function stepCircuitSimulation(
       (c) =>
         c.type === 'battery' ||
         c.type === 'ac_source' ||
-        c.type === 'square_source' ||
-        c.type === 'triangle_source'
+        c.type === 'square_source'
     );
     if (firstSource) {
       groundRoots.add(uf.find(compPins.get(firstSource.id)![1]));
@@ -417,8 +417,7 @@ export function stepCircuitSimulation(
     (c) =>
       c.type === 'battery' ||
       c.type === 'ac_source' ||
-      c.type === 'square_source' ||
-      c.type === 'triangle_source'
+      c.type === 'square_source'
   );
   const transformers = components.filter((c) => c.type === 'transformer');
   const mnaSize = nodeCount + vSources.length + transformers.length;
@@ -514,9 +513,7 @@ export function stepCircuitSimulation(
     const freq = Math.max(0.05, c.secondary ?? 2);
     const phase = (state.simTime * freq) % 1;
     if (c.type === 'ac_source') return c.value * Math.sin(2 * Math.PI * phase);
-    if (c.type === 'square_source') return phase < 0.5 ? c.value : -c.value;
-    // triangle_source
-    return phase < 0.5 ? c.value * (phase * 4 - 1) : c.value * (3 - phase * 4);
+    return phase < 0.5 ? c.value : -c.value;
   };
 
   const getClockHigh = (c: CircuitComponent): boolean => {
@@ -561,7 +558,6 @@ export function stepCircuitSimulation(
         c.type === 'battery' ||
         c.type === 'ac_source' ||
         c.type === 'square_source' ||
-        c.type === 'triangle_source' ||
         c.type === 'transformer'
       ) {
         continue;
@@ -956,8 +952,7 @@ export function stepCircuitSimulation(
     if (
       c.type === 'battery' ||
       c.type === 'ac_source' ||
-      c.type === 'square_source' ||
-      c.type === 'triangle_source'
+      c.type === 'square_source'
     ) {
       const k = sourceIdxMap.get(c.id)!;
       const iOut = -lastSolved[nodeCount + k];
@@ -1353,7 +1348,6 @@ const POWER_SOURCE_TYPES = new Set<CircuitComponent['type']>([
   'battery',
   'ac_source',
   'square_source',
-  'triangle_source',
   'current_source',
   'vcc',
   'clock',

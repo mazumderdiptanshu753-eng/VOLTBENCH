@@ -42,7 +42,6 @@ export function formatComponentValue(type: string, value: number, secondary?: nu
       return `+${value % 1 === 0 ? value : value.toFixed(1)}V`;
     case 'ac_source':
     case 'square_source':
-    case 'triangle_source':
       return `${value % 1 === 0 ? value : value.toFixed(1)}V · ${(secondary ?? 2).toFixed(1)}Hz`;
     case 'resistor':
     case 'lamp':

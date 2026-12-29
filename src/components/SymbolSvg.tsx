@@ -323,14 +323,6 @@ export function SymbolSvg({ type, className = 'w-10 h-6' }: SymbolSvgProps) {
           <path d="M-8 4 L-8 -4 L0 -4 L0 4 L8 4 L8 -4" strokeWidth={1.7} />
         </>
       )}
-      {type === 'triangle_source' && (
-        <>
-          <line x1={-32} y1={0} x2={-14} y2={0} />
-          <line x1={14} y1={0} x2={32} y2={0} />
-          <circle cx={0} cy={0} r={14} />
-          <path d="M-9 3 L-3 -5 L3 5 L9 -3" strokeWidth={1.7} />
-        </>
-      )}
       {type === 'electrolytic_cap' && (
         <>
           <line x1={-32} y1={0} x2={-5} y2={0} />

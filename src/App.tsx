@@ -80,10 +80,20 @@ const SAVED_KEY = 'voltbench_saved_v1';
 const BLOCKS_KEY = 'voltbench_blocks_v1';
 const THEME_KEY = 'voltbench_theme_v2';
 
-function cloneCircuit(data: CircuitData): CircuitData {
+function sanitizeCircuit(data: CircuitData): CircuitData {
   return {
-    components: data.components.map((c) => ({ ...c })),
-    wires: data.wires.map((w) => ({ ...w })),
+    components: Array.isArray(data?.components)
+      ? data.components.filter((c) => Boolean(c && COMPONENT_CATALOG[c.type]))
+      : [],
+    wires: Array.isArray(data?.wires) ? data.wires : [],
+  };
+}
+
+function cloneCircuit(data: CircuitData): CircuitData {
+  const clean = sanitizeCircuit(data);
+  return {
+    components: clean.components.map((c) => ({ ...c })),
+    wires: clean.wires.map((w) => ({ ...w })),
   };
 }
 
@@ -93,7 +103,7 @@ function loadInitialCircuit(): CircuitData {
     if (raw) {
       const parsed = JSON.parse(raw) as CircuitData;
       if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
-        return parsed;
+        return sanitizeCircuit(parsed);
       }
     }
   } catch {
@@ -107,7 +117,10 @@ function loadSavedCircuits(): SavedCircuit[] {
     const raw = localStorage.getItem(SAVED_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((s) => s && s.data)
+      .map((s) => ({ ...s, data: sanitizeCircuit(s.data) }));
   } catch {
     return [];
   }
@@ -118,7 +131,10 @@ function loadSavedBlocks(): SavedBlock[] {
     const raw = localStorage.getItem(BLOCKS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((b) => b && b.data)
+      .map((b) => ({ ...b, data: sanitizeCircuit(b.data) }));
   } catch {
     return [];
   }
@@ -754,13 +770,14 @@ export default function App() {
       try {
         const parsed = JSON.parse(String(reader.result)) as CircuitData;
         if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
+          const clean = sanitizeCircuit(parsed);
           setHistory((h) => [...h.slice(-49), cloneCircuit(circuitRef.current)]);
           setFuture([]);
           solverStateRef.current.reset();
           lastSampleTimeRef.current = 0;
           setScopeSamples([]);
-          setCircuit(parsed);
-          setIsRunning(checkCircuitComplete(parsed).ready);
+          setCircuit(clean);
+          setIsRunning(checkCircuitComplete(clean).ready);
           setSelectedId(null);
           setSelectedKind(null);
           window.setTimeout(() => canvasRef.current?.fitToView(), 60);

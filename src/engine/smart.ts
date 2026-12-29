@@ -114,8 +114,7 @@ function estimateSourceVoltage(circuit: CircuitData): number {
       c.type === 'battery' ||
       c.type === 'vcc' ||
       c.type === 'ac_source' ||
-      c.type === 'square_source' ||
-      c.type === 'triangle_source'
+      c.type === 'square_source'
     ) {
       maxV = Math.max(maxV, Math.abs(c.value));
     }
@@ -297,7 +296,7 @@ export function computeFaultFixes(
     // 5. Short circuit on battery/source -> insert safe 1kΩ load OR remove direct shorting wire
     if (
       comp &&
-      (comp.type === 'battery' || comp.type === 'ac_source' || comp.type === 'square_source' || comp.type === 'triangle_source') &&
+      (comp.type === 'battery' || comp.type === 'ac_source' || comp.type === 'square_source') &&
       msg.includes('short')
     ) {
       const pins = getComponentPins(comp);
@@ -538,7 +537,7 @@ export interface ThermalInfo {
 
 export function getThermalRatingWatts(type: ComponentType): number {
   if (type === 'lamp' || type === 'motor' || type === 'speaker') return 2.5;
-  if (type === 'battery' || type === 'ac_source' || type === 'square_source' || type === 'triangle_source' || type === 'vreg') return 2.0;
+  if (type === 'battery' || type === 'ac_source' || type === 'square_source' || type === 'vreg') return 2.0;
   if (type === 'npn' || type === 'pnp' || type === 'nmos' || type === 'pmos' || type === 'scr') return 0.625;
   if (type === 'led') return 0.08;
   if (type === 'diode' || type === 'schottky' || type === 'zener') return 0.5;
@@ -669,7 +668,6 @@ const COST_USD_MAP: Partial<Record<ComponentType, number>> = {
   current_source: 3.0,
   vcc: 0.0,
   square_source: 3.5,
-  triangle_source: 3.5,
   logic_in: 0.25,
   clock: 1.2,
   resistor: 0.05,

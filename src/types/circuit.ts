@@ -4,7 +4,6 @@ export type ComponentType =
   | 'current_source'
   | 'vcc'
   | 'square_source'
-  | 'triangle_source'
   | 'logic_in'
   | 'clock'
   | 'resistor'

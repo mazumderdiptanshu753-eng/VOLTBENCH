@@ -24,6 +24,7 @@ export function rotateLocalPoint(p: Point, rotation: Rotation): Point {
 
 export function getComponentPins(comp: Pick<CircuitComponent, 'type' | 'x' | 'y' | 'rotation'>): Point[] {
   const meta = COMPONENT_CATALOG[comp.type];
+  if (!meta) return [];
   return meta.pins.map((local) => {
     const rot = rotateLocalPoint(local, comp.rotation);
     return {

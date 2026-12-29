@@ -410,7 +410,6 @@ export function buildComponent3D(
 
     case 'ac_source':
     case 'square_source':
-    case 'triangle_source':
     case 'current_source':
     case 'clock': {
       addTwoPinLeads(group, mats, 0.54, 0.28);
@@ -427,8 +426,6 @@ export function buildComponent3D(
           ? 'AC ~'
           : comp.type === 'square_source'
           ? 'SQR ⎍'
-          : comp.type === 'triangle_source'
-          ? 'TRI △'
           : comp.type === 'current_source'
           ? 'CC I'
           : 'CLK';

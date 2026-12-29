@@ -1370,8 +1370,7 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
             ctx.fillText(`+${c.value}V`, 0, -10);
             break;
           }
-          case 'square_source':
-          case 'triangle_source': {
+          case 'square_source': {
             ctx.beginPath();
             ctx.moveTo(-40, 0);
             ctx.lineTo(-16, 0);
@@ -1386,19 +1385,12 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
             ctx.strokeStyle = '#f59e0b';
             ctx.lineWidth = 1.8;
             ctx.beginPath();
-            if (c.type === 'square_source') {
-              ctx.moveTo(-9, 5);
-              ctx.lineTo(-9, -5);
-              ctx.lineTo(0, -5);
-              ctx.lineTo(0, 5);
-              ctx.lineTo(9, 5);
-              ctx.lineTo(9, -5);
-            } else {
-              ctx.moveTo(-10, 4);
-              ctx.lineTo(-4, -6);
-              ctx.lineTo(4, 6);
-              ctx.lineTo(10, -4);
-            }
+            ctx.moveTo(-9, 5);
+            ctx.lineTo(-9, -5);
+            ctx.lineTo(0, -5);
+            ctx.lineTo(0, 5);
+            ctx.lineTo(9, 5);
+            ctx.lineTo(9, -5);
             ctx.stroke();
             break;
           }
