@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  LineChart,
   RotateCw,
   Save,
   Trash2,
@@ -37,6 +38,7 @@ interface InspectorPanelProps {
   onResetSimulation: () => void;
   onOpenSaveModal: () => void;
   onOpenReportModal: () => void;
+  onOpenAnalysisModal?: () => void;
   onExportJson: () => void;
   onImportJson: () => void;
   onClose?: () => void;
@@ -128,6 +130,7 @@ export function InspectorPanel({
   onResetSimulation,
   onOpenSaveModal,
   onOpenReportModal,
+  onOpenAnalysisModal,
   onExportJson,
   onImportJson,
   onClose,
@@ -762,6 +765,16 @@ export function InspectorPanel({
               <Zap className="h-3.5 w-3.5 text-amber-500" />
               Reset Simulation &amp; Fuses
             </button>
+            {onOpenAnalysisModal && (
+              <button
+                type="button"
+                onClick={onOpenAnalysisModal}
+                className="flex w-full items-center gap-2 rounded-md border border-cyan-500/35 bg-cyan-500/8 px-3 py-2 text-xs font-semibold text-cyan-800 transition-colors hover:bg-cyan-500/15 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
+              >
+                <LineChart className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+                Analysis Studio (Bode / .m)
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenReportModal}

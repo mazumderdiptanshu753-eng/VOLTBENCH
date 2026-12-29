@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Eraser,
   LayoutGrid,
+  LineChart,
   Maximize2,
   Moon,
   MousePointer2,
@@ -31,6 +32,7 @@ import {
 import { Circuit3DView } from './components/Circuit3DView';
 import { CircuitCanvas, type CircuitCanvasHandle } from './components/CircuitCanvas';
 import { InspectorPanel } from './components/InspectorPanel';
+import { AnalysisModal } from './components/AnalysisModal';
 import { GuideModal, LabReportModal, PresetsModal, SavedModal } from './components/Modals';
 import { Oscilloscope } from './components/Oscilloscope';
 import { SymbolSvg } from './components/SymbolSvg';
@@ -42,7 +44,7 @@ import {
 } from './data/catalog';
 import { formatPower } from './engine/format';
 import { createComponentId, getNextLabel } from './engine/geometry';
-import { SolverState, stepCircuitSimulation } from './engine/solver';
+import { checkCircuitComplete, SolverState, stepCircuitSimulation } from './engine/solver';
 import type {
   CircuitComponent,
   CircuitData,
@@ -100,7 +102,9 @@ export default function App() {
   const [history, setHistory] = useState<CircuitData[]>([]);
   const [future, setFuture] = useState<CircuitData[]>([]);
 
-  const [isRunning, setIsRunning] = useState(true);
+  const [isRunning, setIsRunning] = useState<boolean>(
+    () => checkCircuitComplete(loadInitialCircuit()).ready
+  );
   const [simSpeed, setSimSpeed] = useState<number>(1);
   const [snapshot, setSnapshot] = useState<SimulationSnapshot | null>(null);
   const [scopeSamples, setScopeSamples] = useState<ScopeSample[]>([]);
@@ -129,7 +133,7 @@ export default function App() {
     return stored ? stored === 'dark' : false;
   });
 
-  const [activeModal, setActiveModal] = useState<'presets' | 'saved' | 'guide' | 'report' | null>(null);
+  const [activeModal, setActiveModal] = useState<'presets' | 'saved' | 'guide' | 'report' | 'analysis' | null>(null);
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'parts' | 'inspector'>('none');
   const [showWelcome, setShowWelcome] = useState(true);
   const handleWelcomeDone = useCallback(() => setShowWelcome(false), []);
@@ -148,17 +152,47 @@ export default function App() {
   const oscRef = useRef<OscillatorNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
 
+  const circuitStatus = useMemo(() => checkCircuitComplete(circuit), [circuit]);
+  const circuitReadyRef = useRef(circuitStatus.ready);
+  const circuitReasonRef = useRef(circuitStatus.reason);
+
   circuitRef.current = circuit;
   isRunningRef.current = isRunning;
   simSpeedRef.current = simSpeed;
   scopePausedRef.current = scopePaused;
+  circuitReadyRef.current = circuitStatus.ready;
+  circuitReasonRef.current = circuitStatus.reason;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2200);
+    }, 2400);
   }, []);
+
+  // Auto-stop simulation whenever the circuit is blank or incomplete
+  useEffect(() => {
+    if (!circuitStatus.ready && isRunning) {
+      setIsRunning(false);
+    }
+    if (circuit.components.length === 0 && circuit.wires.length === 0) {
+      setSnapshot(null);
+    }
+  }, [circuitStatus.ready, isRunning, circuit.components.length, circuit.wires.length]);
+
+  const handleToggleRun = useCallback(() => {
+    if (isRunningRef.current) {
+      setIsRunning(false);
+      return;
+    }
+    const status = checkCircuitComplete(circuitRef.current);
+    if (!status.ready) {
+      setIsRunning(false);
+      showToast(status.reason);
+      return;
+    }
+    setIsRunning(true);
+  }, [showToast]);
 
   // Sync Tailwind v4 dark class
   useEffect(() => {
@@ -226,15 +260,19 @@ export default function App() {
     let lastNow = performance.now();
     let lastUiUpdate = 0;
 
-    // Immediate initial solve so values show on frame 1
-    const init = stepCircuitSimulation(circuitRef.current, solverStateRef.current, 0.002);
-    setSnapshot(init.snapshot);
+    // Immediate initial solve only when circuit is complete
+    if (checkCircuitComplete(circuitRef.current).ready) {
+      const init = stepCircuitSimulation(circuitRef.current, solverStateRef.current, 0.002);
+      setSnapshot(init.snapshot);
+    } else {
+      setSnapshot(null);
+    }
 
     const tick = (now: number) => {
       const elapsed = Math.min(0.04, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
-      if (isRunningRef.current) {
+      if (isRunningRef.current && circuitReadyRef.current) {
         const scaledElapsed = elapsed * simSpeedRef.current;
         const substeps = 4;
         const subDt = scaledElapsed / substeps;
@@ -477,6 +515,11 @@ export default function App() {
 
   const handleStepOnce = useCallback(() => {
     setIsRunning(false);
+    const status = checkCircuitComplete(circuitRef.current);
+    if (!status.ready) {
+      showToast(status.reason);
+      return;
+    }
     const stepDt = 0.02 * Math.max(0.25, simSpeedRef.current);
     const out = stepCircuitSimulation(circuitRef.current, solverStateRef.current, stepDt);
     setSnapshot(out.snapshot);
@@ -566,8 +609,13 @@ export default function App() {
       ...prev,
       components: prev.components.map((c) => (c.isBlown ? { ...c, isBlown: false } : c)),
     }));
-    const out = stepCircuitSimulation(circuitRef.current, solverStateRef.current, 0.002);
-    setSnapshot(out.snapshot);
+    if (checkCircuitComplete(circuitRef.current).ready) {
+      const out = stepCircuitSimulation(circuitRef.current, solverStateRef.current, 0.002);
+      setSnapshot(out.snapshot);
+    } else {
+      setSnapshot(null);
+      setIsRunning(false);
+    }
     showToast('Simulation reset');
   }, [showToast]);
 
@@ -615,7 +663,7 @@ export default function App() {
       setCircuit(cloneCircuit(saved.data));
       setSelectedId(null);
       setSelectedKind(null);
-      setIsRunning(true);
+      setIsRunning(checkCircuitComplete(saved.data).ready);
       window.setTimeout(() => canvasRef.current?.fitToView(), 60);
       showToast(`Opened "${saved.name}"`);
     },
@@ -657,6 +705,7 @@ export default function App() {
           lastSampleTimeRef.current = 0;
           setScopeSamples([]);
           setCircuit(parsed);
+          setIsRunning(checkCircuitComplete(parsed).ready);
           setSelectedId(null);
           setSelectedKind(null);
           window.setTimeout(() => canvasRef.current?.fitToView(), 60);
@@ -678,6 +727,8 @@ export default function App() {
     solverStateRef.current.reset();
     lastSampleTimeRef.current = 0;
     setScopeSamples([]);
+    setSnapshot(null);
+    setIsRunning(false);
     setSelectedId(null);
     setSelectedKind(null);
     showToast('Canvas cleared');
@@ -714,7 +765,7 @@ export default function App() {
       }
       if (e.code === 'Space') {
         e.preventDefault();
-        setIsRunning((r) => !r);
+        handleToggleRun();
         return;
       }
       const key = e.key.toLowerCase();
@@ -751,6 +802,7 @@ export default function App() {
     handleDeleteElement,
     handleStepOnce,
     handleToggleProbe,
+    handleToggleRun,
     toolMode,
     selectedKind,
     selectedId,
@@ -868,11 +920,21 @@ export default function App() {
         {/* Primary Action Zone */}
         <button
           type="button"
-          onClick={() => setIsRunning((r) => !r)}
+          onClick={handleToggleRun}
+          aria-disabled={!circuitStatus.ready && !isRunning}
+          title={
+            isRunning
+              ? 'Pause simulation (Space)'
+              : circuitStatus.ready
+              ? 'Run simulation (Space)'
+              : circuitStatus.reason
+          }
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors sm:px-3.5 sm:text-xs whitespace-nowrap ${
             isRunning
               ? 'bg-amber-600 hover:bg-amber-500'
-              : 'bg-cyan-600 hover:bg-cyan-500'
+              : circuitStatus.ready
+              ? 'bg-cyan-600 hover:bg-cyan-500'
+              : 'cursor-not-allowed bg-slate-400 hover:bg-slate-400 dark:bg-slate-700 dark:hover:bg-slate-700'
           }`}
         >
           {isRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -1189,6 +1251,16 @@ export default function App() {
                 <StepForward className="h-3.5 w-3.5" />
                 Step
               </button>
+              <span className="mx-0.5 h-4 w-px bg-slate-300 dark:bg-slate-700" />
+              <button
+                type="button"
+                onClick={() => setActiveModal('analysis')}
+                title="Engineering Analysis Studio (DC Sweep, AC Bode, Transient, Node Matrix, MATLAB .m)"
+                className="inline-flex h-7 items-center gap-1 rounded border border-cyan-500/35 bg-cyan-500/10 px-2 text-[11px] font-semibold text-cyan-800 transition-colors hover:bg-cyan-500/20 dark:border-cyan-500/40 dark:text-cyan-300 whitespace-nowrap"
+              >
+                <LineChart className="h-3.5 w-3.5" />
+                Analysis
+              </button>
             </div>
 
             {/* Right visual & view controls */}
@@ -1459,6 +1531,10 @@ export default function App() {
               setMobileDrawer('none');
               setActiveModal('report');
             }}
+            onOpenAnalysisModal={() => {
+              setMobileDrawer('none');
+              setActiveModal('analysis');
+            }}
             onExportJson={handleExportJson}
             onImportJson={handleImportJson}
             onClose={() => setMobileDrawer('none')}
@@ -1577,6 +1653,14 @@ export default function App() {
         <LabReportModal
           circuit={circuit}
           snapshot={snapshot}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'analysis' && (
+        <AnalysisModal
+          circuit={circuit}
+          snapshot={snapshot}
+          isDark={isDark}
           onClose={() => setActiveModal(null)}
         />
       )}

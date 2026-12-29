@@ -1343,3 +1343,164 @@ export function stepCircuitSimulation(
     newlyBlownFuseIds,
   };
 }
+
+export interface CircuitReadiness {
+  ready: boolean;
+  reason: string;
+}
+
+const POWER_SOURCE_TYPES = new Set<CircuitComponent['type']>([
+  'battery',
+  'ac_source',
+  'square_source',
+  'triangle_source',
+  'current_source',
+  'vcc',
+  'clock',
+  'logic_in',
+]);
+
+const SINGLE_PIN_SOURCE_TYPES = new Set<CircuitComponent['type']>([
+  'vcc',
+  'clock',
+  'logic_in',
+]);
+
+export function checkCircuitComplete(circuit: CircuitData): CircuitReadiness {
+  const { components, wires } = circuit;
+  if (components.length === 0) {
+    return {
+      ready: false,
+      reason: 'Blank canvas: add components and wire a complete circuit before running.',
+    };
+  }
+  const sources = components.filter((c) => POWER_SOURCE_TYPES.has(c.type));
+  if (sources.length === 0) {
+    return {
+      ready: false,
+      reason: 'Add a power source (Battery, AC, VCC, etc.) to run simulation.',
+    };
+  }
+  const loads = components.filter((c) => !POWER_SOURCE_TYPES.has(c.type) && c.type !== 'ground');
+  if (loads.length === 0) {
+    return {
+      ready: false,
+      reason: 'Add a load component (Resistor, LED, Lamp, etc.) to complete the circuit.',
+    };
+  }
+  if (wires.length === 0) {
+    return {
+      ready: false,
+      reason: 'Connect components with wires to form a complete loop before running.',
+    };
+  }
+
+  // Build wire-only UnionFind so we check real closed paths through load components
+  const uf = new UnionFind();
+  const compPins = new Map<string, string[]>();
+  const allPts: Array<{ key: string; x: number; y: number }> = [];
+  const seen = new Set<string>();
+  const addPt = (x: number, y: number): string => {
+    const k = pointKey(x, y);
+    uf.add(k);
+    if (!seen.has(k)) {
+      seen.add(k);
+      allPts.push({ key: k, x: Math.round(x), y: Math.round(y) });
+    }
+    return k;
+  };
+
+  for (const c of components) {
+    compPins.set(c.id, getComponentPins(c).map((p) => addPt(p.x, p.y)));
+  }
+  for (const w of wires) {
+    const a = addPt(w.x1, w.y1);
+    const b = addPt(w.x2, w.y2);
+    uf.union(a, b);
+  }
+  for (const w of wires) {
+    const a = pointKey(w.x1, w.y1);
+    for (const pt of allPts) {
+      if (pointOnOrthogonalSegment(pt.x, pt.y, w.x1, w.y1, w.x2, w.y2)) {
+        uf.union(pt.key, a);
+      }
+    }
+  }
+
+  // Build adjacency of wire-nets via non-source components (ignoring switch open state
+  // so users can start a complete circuit and flip switches live).
+  const adj = new Map<string, Set<string>>();
+  const connectNets = (a: string, b: string) => {
+    if (a === b) return;
+    if (!adj.has(a)) adj.set(a, new Set());
+    if (!adj.has(b)) adj.set(b, new Set());
+    adj.get(a)!.add(b);
+    adj.get(b)!.add(a);
+  };
+
+  const loadNets = new Set<string>();
+  for (const c of loads) {
+    const nets = (compPins.get(c.id) ?? []).map((pk) => uf.find(pk));
+    nets.forEach((n) => loadNets.add(n));
+    if (c.type === 'transformer' && nets.length >= 4) {
+      connectNets(nets[0], nets[1]);
+      connectNets(nets[2], nets[3]);
+    } else if (c.type === 'relay' && nets.length >= 4) {
+      connectNets(nets[0], nets[1]);
+      connectNets(nets[2], nets[3]);
+    } else if (c.type === 'dpst' && nets.length >= 4) {
+      connectNets(nets[0], nets[1]);
+      connectNets(nets[2], nets[3]);
+    } else {
+      for (let i = 0; i < nets.length; i++) {
+        for (let j = i + 1; j < nets.length; j++) {
+          connectNets(nets[i], nets[j]);
+        }
+      }
+    }
+  }
+
+  // Check 2-pin power sources for a closed path from (+) to (-) passing through at least one load
+  for (const src of sources) {
+    if (SINGLE_PIN_SOURCE_TYPES.has(src.type)) continue;
+    const pins = compPins.get(src.id) ?? [];
+    if (pins.length < 2) continue;
+    const startNet = uf.find(pins[0]);
+    const endNet = uf.find(pins[1]);
+    if (startNet === endNet) continue; // direct short across source without load path
+
+    const visited = new Set<string>([startNet]);
+    const queue: Array<{ net: string; touchedLoad: boolean }> = [
+      { net: startNet, touchedLoad: loadNets.has(startNet) },
+    ];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const neighbors = adj.get(cur.net);
+      if (!neighbors) continue;
+      for (const nxt of neighbors) {
+        if (nxt === endNet && cur.touchedLoad) {
+          return { ready: true, reason: '' };
+        }
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push({ net: nxt, touchedLoad: cur.touchedLoad || loadNets.has(nxt) });
+        }
+      }
+    }
+  }
+
+  // Check single-pin sources (logic_in, vcc, clock) connected to at least one load component
+  for (const src of sources) {
+    if (!SINGLE_PIN_SOURCE_TYPES.has(src.type)) continue;
+    const pins = compPins.get(src.id) ?? [];
+    if (pins[0] && loadNets.has(uf.find(pins[0]))) {
+      return { ready: true, reason: '' };
+    }
+  }
+
+  return {
+    ready: false,
+    reason: 'Incomplete circuit: connect a closed path from source (+) back to (−) to run.',
+  };
+}
+
