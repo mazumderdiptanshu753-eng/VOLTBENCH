@@ -3,6 +3,7 @@ import { ArrowRight, Cpu } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { VoltBenchLogo } from './VoltBenchLogo';
 
 interface WelcomeScreenProps {
   isDark: boolean;
@@ -869,14 +870,14 @@ export function WelcomeScreen({ isDark, onDone }: WelcomeScreenProps) {
       dragPitch = THREE.MathUtils.damp(dragPitch, dragPitchTarget, 7, dt);
 
       const isWideDesktop = camera.aspect >= 1.12;
-      const targetX = isWideDesktop ? -2.25 : 0;
-      const targetZ = isWideDesktop ? 0.1 : 1.65;
-      const baseDist = isWideDesktop ? 10.6 : camera.aspect < 0.72 ? 13.6 : 11.4;
-      const camElev = isWideDesktop ? 6.6 : 7.6;
+      const targetX = 0;
+      const targetZ = 0;
+      const baseDist = isWideDesktop ? 10.8 : camera.aspect < 0.72 ? 14.2 : 11.8;
+      const camElev = isWideDesktop ? 6.8 : 7.8;
 
       camera.position.set(
         targetX +
-          Math.sin(elapsedSec * 0.22) * 0.6 +
+          Math.sin(elapsedSec * 0.22) * 0.65 +
           pointerNormX * (isWideDesktop ? 0.55 : 0.25),
         camElev * (1.16 - 0.16 * easeOut) - pointerNormY * 0.35,
         baseDist * (1.18 - 0.18 * easeOut)
@@ -984,127 +985,83 @@ export function WelcomeScreen({ isDark, onDone }: WelcomeScreenProps) {
       {webglFailed && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-16 z-0 flex justify-center lg:inset-y-0 lg:left-1/2 lg:right-0 lg:top-0 lg:items-center"
+          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center opacity-25"
         >
-          <div className="flex h-48 w-48 items-center justify-center rounded-3xl border border-slate-300/60 bg-white/80 shadow-lg dark:border-slate-700/60 dark:bg-slate-900/80">
-            <Cpu className="h-20 w-20 text-cyan-600 dark:text-cyan-400" strokeWidth={1.25} />
-          </div>
+          <Cpu className="h-56 w-56 text-cyan-600 dark:text-cyan-400" strokeWidth={1} />
         </div>
       )}
 
-      {/* Measured contrast edge scrim behind text (no backdrop-blur over WebGL) */}
+      {/* Balanced soft radial contrast scrim behind centered content (zero backdrop-blur over WebGL) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-[1]"
         style={{
           background: isDark
-            ? 'linear-gradient(90deg, rgba(7,12,20,0.92) 0%, rgba(7,12,20,0.58) 44%, rgba(7,12,20,0) 76%)'
-            : 'linear-gradient(90deg, rgba(244,242,236,0.94) 0%, rgba(244,242,236,0.62) 44%, rgba(244,242,236,0) 76%)',
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[56%] lg:hidden"
-        style={{
-          background: isDark
-            ? 'linear-gradient(0deg, rgba(7,12,20,0.96) 0%, rgba(7,12,20,0.82) 56%, rgba(7,12,20,0) 100%)'
-            : 'linear-gradient(0deg, rgba(244,242,236,0.97) 0%, rgba(244,242,236,0.84) 56%, rgba(244,242,236,0) 100%)',
+            ? 'radial-gradient(54% 52% at 50% 50%, rgba(7,12,20,0.88) 0%, rgba(7,12,20,0.62) 55%, rgba(7,12,20,0.18) 100%)'
+            : 'radial-gradient(54% 52% at 50% 50%, rgba(244,242,236,0.92) 0%, rgba(244,242,236,0.72) 55%, rgba(244,242,236,0.22) 100%)',
         }}
       />
 
-      {/* Minimal Top Brand Header */}
-      <header className="pointer-events-none relative z-10 flex w-full items-center justify-between px-6 pt-6 sm:px-10 sm:pt-8 lg:px-14">
-        <div className="flex items-center gap-2.5 whitespace-nowrap">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-600 font-display text-sm font-bold text-white shadow-sm">
-            V
-          </span>
-          <span className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-            VoltBench
-          </span>
-        </div>
-        {!webglFailed && (
-          <span className="hidden text-xs font-medium text-slate-500 sm:inline dark:text-slate-400">
-            Drag to rotate · Click board to send pulse
-          </span>
-        )}
-      </header>
-
-      {/* Editorial Asymmetric Hero Content */}
-      <main className="pointer-events-none relative z-10 flex min-h-0 flex-1 flex-col justify-end px-6 pb-8 sm:px-10 sm:pb-12 lg:justify-center lg:px-14 lg:pb-0">
-        <div className="pointer-events-auto max-w-[490px]">
-          <p className="welcome-reveal text-xs font-medium text-cyan-700 sm:text-[13px] dark:text-cyan-400">
-            Interactive 3D Electronics Lab
-          </p>
-
-          <h1
-            className="welcome-reveal font-display mt-2.5 font-semibold tracking-[-0.025em] text-slate-950 [text-wrap:balance] dark:text-white"
-            style={{
-              fontSize: 'clamp(2.35rem, 5vw, 4.15rem)',
-              lineHeight: 1.04,
-              animationDelay: '60ms',
-            }}
-          >
-            Build, wire, and simulate live.
-          </h1>
-
-          <p
-            className="welcome-reveal mt-4 max-w-[42ch] text-sm leading-relaxed text-slate-600 sm:text-[15px] dark:text-slate-300"
-            style={{ animationDelay: '120ms' }}
-          >
-            Draft clean 2D schematics or inspect real 3D hardware with instant voltage, current,
-            power, and waveform diagnostics.
-          </p>
-
-          <div
-            className="welcome-reveal mt-7 flex items-center"
-            style={{ animationDelay: '180ms' }}
-          >
-            <button
-              type="button"
-              onClick={handleStart}
-              className="group relative inline-flex min-h-[52px] items-center justify-center gap-4 overflow-hidden rounded-full bg-gradient-to-b from-cyan-500 to-cyan-700 py-2 pr-2 pl-7 font-display text-[15px] font-semibold tracking-tight text-white shadow-[0_10px_28px_-8px_rgba(8,145,178,0.6),inset_0_1px_0_rgba(255,255,255,0.32)] ring-1 ring-cyan-800/20 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:from-cyan-400 hover:to-cyan-600 hover:shadow-[0_14px_34px_-8px_rgba(8,145,178,0.72),inset_0_1px_0_rgba(255,255,255,0.4)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 dark:from-cyan-500 dark:to-teal-600 dark:ring-white/15 dark:shadow-[0_12px_32px_-8px_rgba(6,182,212,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] dark:focus-visible:ring-offset-[#070c14] whitespace-nowrap cursor-pointer"
-            >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-500 ease-out group-hover:translate-x-full"
-              />
-              <span className="relative">Start</span>
-              <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white/18 text-white ring-1 ring-white/25 transition-all duration-200 ease-out group-hover:translate-x-0.5 group-hover:bg-white group-hover:text-cyan-700">
-                <ArrowRight className="h-4 w-4" strokeWidth={2.25} />
-              </span>
-            </button>
+      {/* Centered Vertical Stack: Logo -> Description -> Start Button -> Made by */}
+      <main className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-center justify-center px-6 py-10">
+        <div className="pointer-events-auto flex w-full max-w-[460px] flex-col items-center text-center">
+          {/* 1. 3D Animated Logo at Top Center */}
+          <div className="flex flex-col items-center">
+            <VoltBenchLogo size={82} animated3d />
+            <h1 className="font-display mt-2 text-4xl font-semibold tracking-[-0.025em] text-slate-950 sm:text-5xl dark:text-white">
+              VoltBench
+            </h1>
           </div>
 
-          {/* Unboxed Hairline-Divided Capability Strip */}
-          <dl
-            className="welcome-reveal mt-9 grid max-w-[430px] grid-cols-3 gap-4 border-t border-slate-300/80 pt-5 dark:border-slate-700/80"
-            style={{ animationDelay: '240ms' }}
+          {/* 2. 1-Line Description */}
+          <p
+            className="welcome-reveal mt-3 text-sm font-medium text-slate-700 sm:text-base dark:text-slate-200"
+            style={{ animationDelay: '80ms' }}
           >
-            <div>
-              <dt className="font-mono text-sm font-semibold tabular-nums text-slate-900 sm:text-base dark:text-white">
-                53
-              </dt>
-              <dd className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-                Components
-              </dd>
+            Design, wire, and simulate circuits live in 3D and 2D.
+          </p>
+
+          {/* 3. Animated Start Button */}
+          <div
+            className="welcome-reveal mt-8 flex items-center justify-center"
+            style={{ animationDelay: '160ms' }}
+          >
+            <div className="relative inline-flex">
+              <span
+                aria-hidden="true"
+                className="start-btn-aura pointer-events-none absolute inset-0 rounded-full bg-cyan-500/45 dark:bg-cyan-400/40"
+              />
+              <button
+                type="button"
+                onClick={handleStart}
+                className="group relative inline-flex min-h-[52px] items-center justify-center gap-4 overflow-hidden rounded-full bg-gradient-to-b from-cyan-500 to-cyan-700 py-2 pr-2 pl-7 font-display text-[15px] font-semibold tracking-tight text-white shadow-[0_10px_28px_-8px_rgba(8,145,178,0.6),inset_0_1px_0_rgba(255,255,255,0.32)] ring-1 ring-cyan-800/20 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:from-cyan-400 hover:to-cyan-600 hover:shadow-[0_14px_34px_-8px_rgba(8,145,178,0.72),inset_0_1px_0_rgba(255,255,255,0.4)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 dark:from-cyan-500 dark:to-teal-600 dark:ring-white/15 dark:shadow-[0_12px_32px_-8px_rgba(6,182,212,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] dark:focus-visible:ring-offset-[#070c14] whitespace-nowrap cursor-pointer"
+              >
+                <span
+                  aria-hidden="true"
+                  className="start-btn-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                />
+                <span className="relative">Start</span>
+                <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white/18 text-white ring-1 ring-white/25 transition-all duration-200 ease-out group-hover:translate-x-0.5 group-hover:bg-white group-hover:text-cyan-700">
+                  <ArrowRight className="start-btn-arrow h-4 w-4" strokeWidth={2.25} />
+                </span>
+              </button>
             </div>
-            <div>
-              <dt className="font-mono text-sm font-semibold tabular-nums text-slate-900 sm:text-base dark:text-white">
-                3D / 2D
-              </dt>
-              <dd className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-                Live Views
-              </dd>
+          </div>
+
+          {/* 4. Typewriter Animated Creator Credit */}
+          <div className="mt-10 flex w-full max-w-[260px] flex-col items-center border-t border-slate-300/80 pt-5 dark:border-slate-700/80">
+            <span className="text-[11px] font-medium tracking-[0.14em] uppercase text-slate-500 dark:text-slate-400">
+              Made by
+            </span>
+            <div className="credit-type-box mt-1">
+              <span className="credit-type-text font-mono text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl dark:text-white whitespace-nowrap">
+                D.mazumder
+              </span>
+              <span aria-hidden="true" className="credit-type-cursor-track">
+                <span className="credit-type-cursor" />
+              </span>
             </div>
-            <div>
-              <dt className="font-mono text-sm font-semibold tabular-nums text-slate-900 sm:text-base dark:text-white">
-                MNA
-              </dt>
-              <dd className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-                AC &amp; DC Solver
-              </dd>
-            </div>
-          </dl>
+          </div>
         </div>
       </main>
     </div>

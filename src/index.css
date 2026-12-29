@@ -49,6 +49,211 @@
   animation: welcomeReveal 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes creditTypewriter {
+  0%,
+  8% {
+    clip-path: inset(0 100% 0 0);
+  }
+  42%,
+  78% {
+    clip-path: inset(0 0% 0 0);
+  }
+  94%,
+  100% {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+@keyframes creditCursorMove {
+  0%,
+  8% {
+    transform: translateX(0%);
+  }
+  42%,
+  78% {
+    transform: translateX(100%);
+  }
+  94%,
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+@keyframes creditCursorBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.credit-type-box {
+  position: relative;
+  display: inline-block;
+  padding-right: 6px;
+}
+
+.credit-type-text {
+  display: inline-block;
+  will-change: clip-path;
+  animation: creditTypewriter 4.2s steps(10, end) infinite;
+}
+
+.credit-type-cursor-track {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  right: 2px;
+  will-change: transform;
+  animation: creditCursorMove 4.2s steps(10, end) infinite;
+}
+
+.credit-type-cursor {
+  position: absolute;
+  left: 0;
+  top: 12%;
+  bottom: 12%;
+  width: 2.5px;
+  border-radius: 2px;
+  background: #0284c7;
+  box-shadow: 0 0 8px rgba(6, 182, 212, 0.55);
+  animation: creditCursorBlink 0.72s steps(1, end) infinite;
+}
+
+.dark .credit-type-cursor {
+  background: #22d3ee;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.85);
+}
+
+@keyframes startBtnSheen {
+  0%,
+  12% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  42%,
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+@keyframes startBtnAura {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.09, 1.24);
+    opacity: 0;
+  }
+}
+
+@keyframes startArrowNudge {
+  0%,
+  55%,
+  100% {
+    transform: translateX(0px);
+  }
+  72% {
+    transform: translateX(3px);
+  }
+  86% {
+    transform: translateX(-1px);
+  }
+}
+
+.start-btn-sheen {
+  will-change: transform;
+  animation: startBtnSheen 2.8s cubic-bezier(0.25, 0.8, 0.3, 1) infinite;
+}
+
+.start-btn-aura {
+  will-change: transform, opacity;
+  animation: startBtnAura 2.4s ease-out infinite;
+}
+
+.start-btn-arrow {
+  will-change: transform;
+  animation: startArrowNudge 2.4s ease-in-out infinite;
+}
+
+@keyframes logoFloat3d {
+  0%,
+  100% {
+    transform: perspective(460px) rotateY(-20deg) rotateX(10deg) translateY(0px);
+  }
+  25% {
+    transform: perspective(460px) rotateY(0deg) rotateX(-8deg) translateY(-4px);
+  }
+  50% {
+    transform: perspective(460px) rotateY(22deg) rotateX(8deg) translateY(-2px);
+  }
+  75% {
+    transform: perspective(460px) rotateY(4deg) rotateX(-10deg) translateY(-5px);
+  }
+}
+
+@keyframes logoShadowPulse {
+  0%,
+  100% {
+    transform: scaleX(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleX(0.75);
+    opacity: 0.28;
+  }
+}
+
+@keyframes logoSheenSweep {
+  0%,
+  20% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  52%,
+  100% {
+    transform: translateX(280%) skewX(-20deg);
+  }
+}
+
+.logo-3d-shell {
+  perspective: 460px;
+}
+
+.logo-3d-cube {
+  transform-style: preserve-3d;
+  will-change: transform;
+  animation: logoFloat3d 5.4s ease-in-out infinite;
+}
+
+.logo-3d-cube:hover {
+  animation-duration: 2.2s;
+}
+
+.logo-3d-back {
+  transform: translateZ(-6px) scale(0.96);
+  filter: blur(0.5px);
+}
+
+.logo-3d-face {
+  transform: translateZ(4px);
+  filter: drop-shadow(0 6px 14px rgba(8, 145, 178, 0.34));
+}
+
+.logo-3d-sheen {
+  will-change: transform;
+  animation: logoSheenSweep 3.4s cubic-bezier(0.25, 0.8, 0.3, 1) infinite;
+}
+
+.logo-3d-shadow {
+  filter: blur(4px);
+  will-change: transform, opacity;
+  animation: logoShadowPulse 2.7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .welcome-reveal {
     animation: none;

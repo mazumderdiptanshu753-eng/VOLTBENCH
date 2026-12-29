@@ -42,6 +42,7 @@ import { SmartStudioModal } from './components/SmartStudioModal';
 import { Oscilloscope } from './components/Oscilloscope';
 import { SymbolSvg } from './components/SymbolSvg';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import { VoltBenchLogo } from './components/VoltBenchLogo';
 import {
   COMPONENT_CATALOG,
   PALETTE_CATEGORIES,
@@ -987,10 +988,8 @@ export default function App() {
           }}
           className="flex shrink-0 items-center gap-2 whitespace-nowrap"
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-600 text-xs font-bold text-white shadow-xs">
-            V
-          </span>
-          <span className="text-sm font-semibold tracking-tight text-slate-900 sm:text-[15px] dark:text-white">
+          <VoltBenchLogo size={30} />
+          <span className="font-display text-[15px] font-semibold tracking-tight text-slate-900 sm:text-base dark:text-white">
             VoltBench
           </span>
         </button>
