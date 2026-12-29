@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  GitCompare,
   LineChart,
   Play,
   Table2,
@@ -25,6 +26,14 @@ import {
 } from '../engine/analysis';
 import { formatCurrent, formatPower, formatVoltage } from '../engine/format';
 import { csvEscape, downloadTextFile } from '../engine/netlist';
+import {
+  runCompareDc,
+  runCompareTransient,
+  runToleranceEnvelope,
+  type CompareDcResult,
+  type CompareTransientResult,
+  type ToleranceBandResult,
+} from '../engine/smart';
 import type { CircuitData, ScopeChannelMode, SimulationSnapshot } from '../types/circuit';
 
 interface AnalysisModalProps {
@@ -34,7 +43,7 @@ interface AnalysisModalProps {
   onClose: () => void;
 }
 
-type AnalysisTab = 'dc' | 'bode' | 'transient' | 'matrix' | 'matlab';
+type AnalysisTab = 'dc' | 'bode' | 'transient' | 'compare' | 'matrix' | 'matlab';
 
 function formatFreq(hz: number): string {
   if (!Number.isFinite(hz)) return '—';
@@ -104,6 +113,32 @@ export function AnalysisModal({ circuit, snapshot, isDark, onClose }: AnalysisMo
   // MATLAB copy state
   const [copiedMatlab, setCopiedMatlab] = useState(false);
 
+  // Compare & Tolerance state
+  const tunableParts = useMemo(
+    () =>
+      circuit.components.filter(
+        (c) =>
+          c.type === 'resistor' ||
+          c.type === 'capacitor' ||
+          c.type === 'electrolytic_cap' ||
+          c.type === 'inductor' ||
+          c.type === 'battery'
+      ),
+    [circuit.components]
+  );
+  const [cmpSubMode, setCmpSubMode] = useState<'compare' | 'tolerance'>('compare');
+  const [cmpDomain, setCmpDomain] = useState<'transient' | 'dc'>('transient');
+  const [cmpParamId, setCmpParamId] = useState(() => tunableParts[0]?.id ?? '');
+  const [cmpTargetId, setCmpTargetId] = useState(defaultTargetId);
+  const [cmpValA, setCmpValA] = useState(() => Number(((tunableParts[0]?.value ?? 1000) * 0.5).toPrecision(3)));
+  const [cmpValB, setCmpValB] = useState(() => Number(((tunableParts[0]?.value ?? 1000) * 2).toPrecision(3)));
+  const [cmpDcRes, setCmpDcRes] = useState<CompareDcResult | null>(null);
+  const [cmpTranRes, setCmpTranRes] = useState<CompareTransientResult | null>(null);
+  const [tolPct, setTolPct] = useState(10);
+  const [tolTrials, setTolTrials] = useState(12);
+  const [tolMode, setTolMode] = useState<'transient' | 'bode'>('transient');
+  const [tolRes, setTolRes] = useState<ToleranceBandResult | null>(null);
+
   // Auto-run initial analyses on open when circuit has components
   useEffect(() => {
     if (dcSrcId && dcTargetId) {
@@ -145,6 +180,23 @@ export function AnalysisModal({ circuit, snapshot, isDark, onClose }: AnalysisMo
     if (tranSelectedIds.length === 0) return;
     setTranHoverIdx(null);
     setTranResult(runTransientAnalysis(circuit, tranSelectedIds, tranStop, tranSteps));
+  };
+
+  const handleRunCompare = () => {
+    if (!cmpTargetId) return;
+    if (cmpSubMode === 'tolerance') {
+      setTolRes(
+        runToleranceEnvelope(circuit, cmpTargetId, tolPct, tolTrials, tolMode, defaultSourceId || undefined)
+      );
+      return;
+    }
+    if (!cmpParamId) return;
+    if (cmpDomain === 'dc') {
+      if (!defaultSourceId) return;
+      setCmpDcRes(runCompareDc(circuit, defaultSourceId, cmpTargetId, cmpParamId, cmpValA, cmpValB, dcStartV, dcStopV, 40));
+    } else {
+      setCmpTranRes(runCompareTransient(circuit, cmpTargetId, cmpParamId, cmpValA, cmpValB, tranStop, 120));
+    }
   };
 
   const toggleTranId = (id: string) => {
@@ -242,6 +294,7 @@ export function AnalysisModal({ circuit, snapshot, isDark, onClose }: AnalysisMo
               ['dc', 'DC Sweep', TrendingUp],
               ['bode', 'Bode (AC)', LineChart],
               ['transient', 'Transient', Activity],
+              ['compare', 'Compare / Tol', GitCompare],
               ['matrix', 'Node Matrix', Table2],
               ['matlab', 'MATLAB .m', FileCode2],
             ] as const
@@ -948,7 +1001,329 @@ export function AnalysisModal({ circuit, snapshot, isDark, onClose }: AnalysisMo
                 </div>
               )}
 
-              {/* 4. NODE MATRIX (MATLAB Workspace) */}
+              {/* 4. COMPARE & TOLERANCE (Monte Carlo) */}
+              {tab === 'compare' && (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setCmpSubMode('compare')}
+                        className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                          cmpSubMode === 'compare'
+                            ? 'bg-white text-cyan-700 shadow-xs dark:bg-slate-700 dark:text-cyan-300'
+                            : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        Value A vs B
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCmpSubMode('tolerance')}
+                        className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                          cmpSubMode === 'tolerance'
+                            ? 'bg-white text-cyan-700 shadow-xs dark:bg-slate-700 dark:text-cyan-300'
+                            : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        Tolerance Band (±%)
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {cmpSubMode === 'compare'
+                        ? 'Overlay two different component values against your nominal circuit.'
+                        : 'Simulate real-world manufacturing tolerance spread (Monte Carlo).'}
+                    </p>
+                  </div>
+
+                  {cmpSubMode === 'compare' ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Sweep Part
+                          <select
+                            value={cmpParamId}
+                            onChange={(e) => {
+                              const id = e.target.value;
+                              setCmpParamId(id);
+                              const part = tunableParts.find((p) => p.id === id);
+                              if (part) {
+                                setCmpValA(Number((part.value * 0.5).toPrecision(3)));
+                                setCmpValB(Number((part.value * 2).toPrecision(3)));
+                              }
+                            }}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            {tunableParts.map((p) => (
+                              <option key={p.id} value={p.id}>{p.label} ({p.value})</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Measure
+                          <select
+                            value={cmpTargetId}
+                            onChange={(e) => setCmpTargetId(e.target.value)}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            {measurable.map((c) => (
+                              <option key={c.id} value={c.id}>{c.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Value A (base unit)
+                          <input
+                            type="number"
+                            step="any"
+                            value={cmpValA}
+                            onChange={(e) => setCmpValA(Number(e.target.value))}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Value B (base unit)
+                          <input
+                            type="number"
+                            step="any"
+                            value={cmpValB}
+                            onChange={(e) => setCmpValB(Number(e.target.value))}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Plot Type
+                          <select
+                            value={cmpDomain}
+                            onChange={(e) => setCmpDomain(e.target.value as 'transient' | 'dc')}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value="transient">Transient (V vs t)</option>
+                            <option value="dc">DC Sweep (V vs Vin)</option>
+                          </select>
+                        </label>
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={handleRunCompare}
+                            disabled={tunableParts.length === 0 || !cmpTargetId}
+                            className="inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-md bg-cyan-600 px-3 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-40"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Compare
+                          </button>
+                        </div>
+                      </div>
+
+                      {cmpDomain === 'transient' && cmpTranRes && cmpTranRes.nominal.points.length > 1 && (() => {
+                        const nomPts = cmpTranRes.nominal.points;
+                        const aPts = cmpTranRes.valA.points;
+                        const bPts = cmpTranRes.valB.points;
+                        const getV = (pt: typeof nomPts[0]) => pt.v[cmpTargetId] ?? 0;
+                        const allY = [...nomPts.map(getV), ...aPts.map(getV), ...bPts.map(getV)];
+                        let lo = Math.min(...allY);
+                        let hi = Math.max(...allY);
+                        if (Math.abs(hi - lo) < 1e-4) { lo -= 0.5; hi += 0.5; } else { const pad = (hi - lo) * 0.1; lo -= pad; hi += pad; }
+                        const W = 760, H = 240, pL = 58, pR = 18, pT = 16, pB = 28;
+                        const toX = (t: number) => pL + (t / Math.max(1e-6, cmpTranRes.nominal.stopTimeSec)) * (W - pL - pR);
+                        const toY = (v: number) => pT + (1 - (v - lo) / (hi - lo)) * (H - pT - pB);
+                        const toPoly = (arr: typeof nomPts) => arr.map((p) => `${toX(p.t).toFixed(1)},${toY(getV(p)).toFixed(1)}`).join(' ');
+                        return (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#0b0f17]">
+                            <div className="mb-1.5 flex flex-wrap items-center gap-4 px-2 text-[11px] font-mono">
+                              <span className="text-slate-600 dark:text-slate-300">── Nominal</span>
+                              <span className="text-cyan-600 dark:text-cyan-400">── Value A ({cmpValA})</span>
+                              <span className="text-amber-600 dark:text-amber-400">── Value B ({cmpValB})</span>
+                            </div>
+                            <svg viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full">
+                              {[0, 0.5, 1].map((f) => {
+                                const y = pT + f * (H - pT - pB);
+                                return (
+                                  <g key={f}>
+                                    <line x1={pL} x2={W - pR} y1={y} y2={y} stroke={gridLine} strokeDasharray="3 3" />
+                                    <text x={pL - 6} y={y + 3} textAnchor="end" fill={tickFill} fontSize={9.5} fontFamily='"IBM Plex Mono", monospace'>
+                                      {formatVoltage(hi - f * (hi - lo))}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                              <polyline fill="none" stroke="#64748b" strokeWidth={1.8} strokeDasharray="4 3" points={toPoly(nomPts)} />
+                              <polyline fill="none" stroke="#0891b2" strokeWidth={2.4} points={toPoly(aPts)} />
+                              <polyline fill="none" stroke="#d97706" strokeWidth={2.4} points={toPoly(bPts)} />
+                            </svg>
+                          </div>
+                        );
+                      })()}
+
+                      {cmpDomain === 'dc' && cmpDcRes && cmpDcRes.nominal.points.length > 1 && (() => {
+                        const nomPts = cmpDcRes.nominal.points;
+                        const aPts = cmpDcRes.valA.points;
+                        const bPts = cmpDcRes.valB.points;
+                        const allY = [...nomPts.map((p) => p.targetV), ...aPts.map((p) => p.targetV), ...bPts.map((p) => p.targetV)];
+                        const minX = Math.min(...nomPts.map((p) => p.xV));
+                        const maxX = Math.max(...nomPts.map((p) => p.xV));
+                        let lo = Math.min(...allY);
+                        let hi = Math.max(...allY);
+                        if (Math.abs(hi - lo) < 1e-4) { lo -= 0.5; hi += 0.5; } else { const pad = (hi - lo) * 0.1; lo -= pad; hi += pad; }
+                        const W = 760, H = 240, pL = 58, pR = 18, pT = 16, pB = 28;
+                        const toX = (x: number) => pL + ((x - minX) / Math.max(1e-6, maxX - minX)) * (W - pL - pR);
+                        const toY = (v: number) => pT + (1 - (v - lo) / (hi - lo)) * (H - pT - pB);
+                        const toPoly = (arr: typeof nomPts) => arr.map((p) => `${toX(p.xV).toFixed(1)},${toY(p.targetV).toFixed(1)}`).join(' ');
+                        return (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#0b0f17]">
+                            <div className="mb-1.5 flex flex-wrap items-center gap-4 px-2 text-[11px] font-mono">
+                              <span className="text-slate-600 dark:text-slate-300">── Nominal</span>
+                              <span className="text-cyan-600 dark:text-cyan-400">── Value A ({cmpValA})</span>
+                              <span className="text-amber-600 dark:text-amber-400">── Value B ({cmpValB})</span>
+                            </div>
+                            <svg viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full">
+                              {[0, 0.5, 1].map((f) => {
+                                const y = pT + f * (H - pT - pB);
+                                return (
+                                  <g key={f}>
+                                    <line x1={pL} x2={W - pR} y1={y} y2={y} stroke={gridLine} strokeDasharray="3 3" />
+                                    <text x={pL - 6} y={y + 3} textAnchor="end" fill={tickFill} fontSize={9.5} fontFamily='"IBM Plex Mono", monospace'>
+                                      {formatVoltage(hi - f * (hi - lo))}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                              <polyline fill="none" stroke="#64748b" strokeWidth={1.8} strokeDasharray="4 3" points={toPoly(nomPts)} />
+                              <polyline fill="none" stroke="#0891b2" strokeWidth={2.4} points={toPoly(aPts)} />
+                              <polyline fill="none" stroke="#d97706" strokeWidth={2.4} points={toPoly(bPts)} />
+                            </svg>
+                          </div>
+                        );
+                      })()}
+
+                      {!cmpTranRes && !cmpDcRes && (
+                        <div className="rounded-lg border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          Choose a part, enter Value A &amp; Value B, then click <strong>Compare</strong> to overlay curves.
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Measure Part
+                          <select
+                            value={cmpTargetId}
+                            onChange={(e) => setCmpTargetId(e.target.value)}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            {measurable.map((c) => (
+                              <option key={c.id} value={c.id}>{c.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Tolerance
+                          <select
+                            value={tolPct}
+                            onChange={(e) => setTolPct(Number(e.target.value))}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value={1}>±1% (Precision)</option>
+                            <option value={5}>±5% (Gold Band)</option>
+                            <option value={10}>±10% (Silver Band)</option>
+                            <option value={20}>±20% (Cap / Wide)</option>
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Runs
+                          <input
+                            type="number"
+                            min={4}
+                            max={30}
+                            value={tolTrials}
+                            onChange={(e) => setTolTrials(Number(e.target.value))}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Domain
+                          <select
+                            value={tolMode}
+                            onChange={(e) => setTolMode(e.target.value as 'transient' | 'bode')}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value="transient">Transient (V)</option>
+                            <option value="bode">Bode Gain (dB)</option>
+                          </select>
+                        </label>
+                        <div className="col-span-2 flex items-end sm:col-span-1">
+                          <button
+                            type="button"
+                            onClick={handleRunCompare}
+                            disabled={!cmpTargetId}
+                            className="inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-md bg-cyan-600 px-3 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-40"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Run Band
+                          </button>
+                        </div>
+                      </div>
+
+                      {tolRes && tolRes.points.length > 1 ? (() => {
+                        const pts = tolRes.points;
+                        const lo0 = Math.min(...pts.map((p) => p.min));
+                        const hi0 = Math.max(...pts.map((p) => p.max));
+                        const pad = Math.max(0.2, (hi0 - lo0) * 0.12);
+                        const lo = lo0 - pad;
+                        const hi = hi0 + pad;
+                        const W = 760, H = 240, pL = 58, pR = 18, pT = 16, pB = 28;
+                        const logMin = Math.log10(Math.max(1e-3, pts[0].t));
+                        const logMax = Math.log10(Math.max(1e-2, pts[pts.length - 1].t));
+                        const toX = (x: number) =>
+                          tolRes.mode === 'bode'
+                            ? pL + ((Math.log10(Math.max(1e-3, x)) - logMin) / Math.max(1e-6, logMax - logMin)) * (W - pL - pR)
+                            : pL + (x / Math.max(1e-6, pts[pts.length - 1].t)) * (W - pL - pR);
+                        const toY = (v: number) => pT + (1 - (v - lo) / (hi - lo)) * (H - pT - pB);
+                        const upper = pts.map((p) => `${toX(p.t).toFixed(1)},${toY(p.max).toFixed(1)}`).join(' ');
+                        const lower = [...pts].reverse().map((p) => `${toX(p.t).toFixed(1)},${toY(p.min).toFixed(1)}`).join(' ');
+                        const nomPoly = pts.map((p) => `${toX(p.t).toFixed(1)},${toY(p.nom).toFixed(1)}`).join(' ');
+                        return (
+                          <div className="flex flex-col gap-2.5">
+                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#0b0f17]">
+                              <div className="mb-1.5 flex items-center justify-between px-2 text-[11px] font-mono">
+                                <span className="text-cyan-700 dark:text-cyan-400">
+                                  Nominal ±{tolRes.tolerancePct}% Envelope ({tolRes.trials} Monte Carlo runs)
+                                </span>
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  Max Spread: {tolRes.mode === 'bode' ? `${tolRes.spreadMax.toFixed(2)} dB` : formatVoltage(tolRes.spreadMax)}
+                                </span>
+                              </div>
+                              <svg viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full">
+                                {[0, 0.5, 1].map((f) => {
+                                  const y = pT + f * (H - pT - pB);
+                                  const v = hi - f * (hi - lo);
+                                  return (
+                                    <g key={f}>
+                                      <line x1={pL} x2={W - pR} y1={y} y2={y} stroke={gridLine} strokeDasharray="3 3" />
+                                      <text x={pL - 6} y={y + 3} textAnchor="end" fill={tickFill} fontSize={9.5} fontFamily='"IBM Plex Mono", monospace'>
+                                        {tolRes.mode === 'bode' ? `${v.toFixed(1)}dB` : formatVoltage(v)}
+                                      </text>
+                                    </g>
+                                  );
+                                })}
+                                <polygon points={`${upper} ${lower}`} fill="rgba(6, 182, 212, 0.22)" stroke="none" />
+                                <polyline fill="none" stroke="#0891b2" strokeWidth={2.2} points={nomPoly} />
+                              </svg>
+                            </div>
+                          </div>
+                        );
+                      })() : (
+                        <div className="rounded-lg border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                          Click <strong>Run Band</strong> to test how ±{tolPct}% resistor, capacitor &amp; inductor tolerance affects output.
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* 5. NODE MATRIX (MATLAB Workspace) */}
               {tab === 'matrix' && (
                 <div className="flex flex-col gap-5">
                   <div>

@@ -3,7 +3,9 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { formatCurrent, formatPower, formatVoltage } from '../engine/format';
 import { createWireId, getComponentPins, pointKey, snapToGrid } from '../engine/geometry';
+import { getThermalInfo } from '../engine/smart';
 import {
   buildComponent3D,
   createBoardTextures,
@@ -31,6 +33,7 @@ interface Circuit3DViewProps {
   placingRotation: Rotation;
   currentFlow: CurrentFlowMode;
   showVoltageColors: boolean;
+  showThermal?: boolean;
   isDark: boolean;
   isRunning: boolean;
   onSelect: (kind: 'component' | 'wire' | null, id: string | null) => void;
@@ -39,6 +42,7 @@ interface Circuit3DViewProps {
   onDeleteElement: (kind: 'component' | 'wire', id: string) => void;
   onToggleSwitch: (id: string) => void;
   onResetFuse: (id: string) => void;
+  focusTarget?: { id: string; tick: number } | null;
 }
 
 const _vec3A = new THREE.Vector3();
@@ -79,6 +83,7 @@ export function Circuit3DView({
   placingRotation,
   currentFlow,
   showVoltageColors,
+  showThermal = false,
   isDark,
   isRunning,
   onSelect,
@@ -87,10 +92,11 @@ export function Circuit3DView({
   onDeleteElement,
   onToggleSwitch,
   onResetFuse,
+  focusTarget,
 }: Circuit3DViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
-  const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [wiringFrom, setWiringFrom] = useState<{ x: number; y: number } | null>(null);
 
   // Store latest props in refs so WebGL scene never tears down on React state updates
@@ -104,6 +110,7 @@ export function Circuit3DView({
     placingRotation,
     currentFlow,
     showVoltageColors,
+    showThermal,
     isDark,
     isRunning,
     onSelect,
@@ -123,6 +130,7 @@ export function Circuit3DView({
     placingRotation,
     currentFlow,
     showVoltageColors,
+    showThermal,
     isDark,
     isRunning,
     onSelect,
@@ -143,6 +151,18 @@ export function Circuit3DView({
     target: new THREE.Vector3(10.5, 0.2, 6.5),
     active: false,
   });
+
+  // Smoothly fly camera to a focused faulty component
+  useEffect(() => {
+    if (!focusTarget) return;
+    const comp = propsRef.current.components.find((c) => c.id === focusTarget.id);
+    if (!comp) return;
+    const tx = comp.x * GRID_TO_3D;
+    const tz = comp.y * GRID_TO_3D;
+    cameraGoalRef.current.target.set(tx, 0.35, tz);
+    cameraGoalRef.current.pos.set(tx, 4.6, tz + 6.2);
+    cameraGoalRef.current.active = true;
+  }, [focusTarget]);
 
   const applyCameraPreset = (preset: 'iso' | 'top' | 'front' | 'fit') => {
     const comps = propsRef.current.components;
@@ -365,6 +385,57 @@ export function Circuit3DView({
     hoverRing.visible = false;
     scene.add(hoverRing);
 
+    // Pulsing 3D fault beacon rings (for errors & warnings)
+    const maxFaultRings = 16;
+    const faultRingGeo = new THREE.RingGeometry(1.05, 1.32, 36);
+    const faultErrorMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const faultWarnMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const faultMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < maxFaultRings; i++) {
+      const m = new THREE.Mesh(faultRingGeo, faultErrorMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = boardH + 0.025;
+      m.visible = false;
+      scene.add(m);
+      faultMeshes.push(m);
+    }
+
+    // Pooled 3D thermal power dissipation discs
+    const maxThermalDiscs = 40;
+    const thermalDiscGeo = new THREE.CircleGeometry(1.18, 28);
+    const thermalDiscs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+    for (let i = 0; i < maxThermalDiscs; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      });
+      const mesh = new THREE.Mesh(thermalDiscGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = boardH + 0.011;
+      mesh.visible = false;
+      scene.add(mesh);
+      thermalDiscs.push({ mesh, mat });
+    }
+
     const componentsGroup = new THREE.Group();
     const wiresGroup = new THREE.Group();
     scene.add(componentsGroup);
@@ -576,14 +647,14 @@ export function Circuit3DView({
         if (comp) {
           hoverRing.position.set(comp.x * GRID_TO_3D, boardH + 0.014, comp.y * GRID_TO_3D);
           hoverRing.visible = true;
-          setHoveredLabel(comp.label);
+          setHoveredId(comp.id);
           renderer.domElement.style.cursor =
             propsRef.current.toolMode === 'delete' ? 'not-allowed' : 'pointer';
           return;
         }
       }
       hoverRing.visible = false;
-      setHoveredLabel(null);
+      setHoveredId(null);
       renderer.domElement.style.cursor =
         propsRef.current.toolMode === 'place' ? 'crosshair' : 'grab';
     };
@@ -787,6 +858,50 @@ export function Circuit3DView({
         selectRing.visible = false;
       }
 
+      // Pulsing 3D fault halo rings over every faulty component
+      const faultPulse = 0.5 + 0.5 * Math.sin(now * 0.008);
+      const activeFaults = new Map<string, 'error' | 'warning'>();
+      if (snap) {
+        for (const f of snap.faults) {
+          if (!f.componentId || f.severity === 'info') continue;
+          const prev = activeFaults.get(f.componentId);
+          if (!prev || f.severity === 'error') activeFaults.set(f.componentId, f.severity);
+        }
+      }
+      let fIdx = 0;
+      for (const [compId, sev] of activeFaults.entries()) {
+        if (fIdx >= maxFaultRings) break;
+        const fc = propsRef.current.components.find((c) => c.id === compId);
+        if (!fc) continue;
+        const m = faultMeshes[fIdx++];
+        m.material = sev === 'error' ? faultErrorMat : faultWarnMat;
+        m.position.set(fc.x * GRID_TO_3D, boardH + 0.025, fc.y * GRID_TO_3D);
+        m.scale.setScalar(1 + faultPulse * 0.24);
+        m.visible = true;
+      }
+      faultErrorMat.opacity = 0.45 + 0.5 * faultPulse;
+      faultWarnMat.opacity = 0.45 + 0.45 * faultPulse;
+      for (let i = fIdx; i < maxFaultRings; i++) faultMeshes[i].visible = false;
+
+      // Update 3D thermal heatmap discs
+      let tIdx = 0;
+      if (propsRef.current.showThermal && snap) {
+        for (const c of propsRef.current.components) {
+          if (c.type === 'ground' || tIdx >= maxThermalDiscs) continue;
+          const r = snap.components[c.id];
+          if (!r) continue;
+          const th = getThermalInfo(c.type, r.power);
+          const slot = thermalDiscs[tIdx++];
+          slot.mat.color.setHex(th.hex);
+          slot.mat.opacity = Math.min(0.68, 0.2 + th.ratio * 0.36);
+          const s = 0.9 + Math.min(0.85, th.ratio * 0.55) + (th.ratio > 0.9 ? faultPulse * 0.14 : 0);
+          slot.mesh.position.set(c.x * GRID_TO_3D, boardH + 0.011, c.y * GRID_TO_3D);
+          slot.mesh.scale.setScalar(s);
+          slot.mesh.visible = true;
+        }
+      }
+      for (let i = tIdx; i < maxThermalDiscs; i++) thermalDiscs[i].mesh.visible = false;
+
       // Color 3D wires by live voltage & animate current beads
       if (propsRef.current.isRunning) {
         flowPhase = (flowPhase + dt * 0.9) % 1;
@@ -862,6 +977,11 @@ export function Circuit3DView({
       selectRingGeo.dispose();
       selectRingMat.dispose();
       hoverRingMat.dispose();
+      faultRingGeo.dispose();
+      faultErrorMat.dispose();
+      faultWarnMat.dispose();
+      thermalDiscGeo.dispose();
+      for (const td of thermalDiscs) td.mat.dispose();
       beadGeo.dispose();
       beadMat.dispose();
       pinMarkerGeo.dispose();
@@ -880,16 +1000,79 @@ export function Circuit3DView({
       {/* Isolated WebGL mount container */}
       <div ref={mountRef} className="h-full w-full touch-none" />
 
-      {/* Minimal top-left spec badge when hovering or wiring */}
-      {(hoveredLabel || toolMode === 'wire') && (
-        <div className="pointer-events-none absolute top-3 left-3 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-800 shadow-xs sm:text-xs dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
-          {toolMode === 'wire'
-            ? wiringFrom
-              ? 'Tap destination pin to finish wire'
-              : 'Wire mode: tap any glowing cyan pin'
-            : hoveredLabel}
+      {/* Smart top-left live probe readout badge when hovering or wiring */}
+      {(() => {
+        if (toolMode === 'wire') {
+          return (
+            <div className="pointer-events-none absolute top-3 left-3 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-800 shadow-xs sm:text-xs dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
+              {wiringFrom ? 'Tap destination pin to finish wire' : 'Wire mode: tap any glowing cyan pin'}
+            </div>
+          );
+        }
+        if (!hoveredId) return null;
+        const hc = components.find((c) => c.id === hoveredId);
+        if (!hc) return null;
+        const hr = snapshot?.components[hoveredId];
+        const th = hr && hc.type !== 'ground' ? getThermalInfo(hc.type, hr.power) : null;
+        return (
+          <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 font-mono text-[11px] shadow-xs dark:border-slate-700 dark:bg-slate-900/95">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">{hc.label}</span>
+            {hr && hc.type !== 'ground' && (
+              <>
+                <span className="text-amber-600 dark:text-amber-400">{formatVoltage(hr.voltage)}</span>
+                <span className="text-cyan-700 dark:text-cyan-400">{formatCurrent(hr.current)}</span>
+                <span className="text-slate-600 dark:text-slate-300">{formatPower(Math.abs(hr.power))}</span>
+                {showThermal && th && <span style={{ color: th.css }}>~{th.estTempC}°C</span>}
+                {hr.warning && <span className="font-sans font-semibold text-rose-600 dark:text-rose-400">· Fault</span>}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
+      {showThermal && (
+        <div className="pointer-events-none absolute bottom-14 left-3 flex items-center gap-1.5 rounded-md border border-slate-300 bg-white/95 px-2 py-1 font-mono text-[10px] text-slate-700 shadow-xs sm:bottom-3 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300">
+          <span>25°C</span>
+          <span className="h-2 w-14 rounded-full bg-gradient-to-r from-sky-400 via-emerald-500 via-amber-500 to-rose-500" />
+          <span>120°C+</span>
         </div>
       )}
+
+      {/* Clickable top-right fault locator pill when faults exist */}
+      {(() => {
+        const locatedFaults = (snapshot?.faults ?? []).filter(
+          (f) => f.componentId && (f.severity === 'error' || f.severity === 'warning')
+        );
+        if (locatedFaults.length === 0) return null;
+        const first = locatedFaults[0];
+        const comp = components.find((c) => c.id === first.componentId);
+        const isErr = locatedFaults.some((f) => f.severity === 'error');
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              if (!first.componentId) return;
+              onSelect('component', first.componentId);
+              if (comp) {
+                const tx = comp.x * GRID_TO_3D;
+                const tz = comp.y * GRID_TO_3D;
+                cameraGoalRef.current.target.set(tx, 0.35, tz);
+                cameraGoalRef.current.pos.set(tx, 4.6, tz + 6.2);
+                cameraGoalRef.current.active = true;
+              }
+            }}
+            className={`absolute top-3 right-3 max-w-[58vw] truncate rounded-md border px-2.5 py-1 text-[11px] font-semibold shadow-xs transition-colors ${
+              isErr
+                ? 'border-rose-500/50 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/90 dark:text-rose-200'
+                : 'border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/90 dark:text-amber-200'
+            }`}
+          >
+            {isErr ? 'Fault at ' : 'Warning at '}
+            {comp?.label ?? 'part'}
+            {locatedFaults.length > 1 ? ` (+${locatedFaults.length - 1})` : ''} · Locate
+          </button>
+        );
+      })()}
 
       {/* Collapsible Unified Bottom-Center Camera Dock (no backdrop-blur over WebGL) */}
       <div className="absolute bottom-2.5 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-0.5 sm:bottom-3 sm:gap-1">

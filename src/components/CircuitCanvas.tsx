@@ -11,6 +11,7 @@ import {
   pointKey,
   snapToGrid,
 } from '../engine/geometry';
+import { getThermalInfo } from '../engine/smart';
 import type {
   CircuitComponent,
   ComponentType,
@@ -24,6 +25,7 @@ import type {
 
 export interface CircuitCanvasHandle {
   fitToView: () => void;
+  focusComponent: (id: string) => void;
   exportPng: () => void;
 }
 
@@ -38,6 +40,7 @@ interface CircuitCanvasProps {
   placingRotation: Rotation;
   currentFlow: CurrentFlowMode;
   showVoltageColors: boolean;
+  showThermal?: boolean;
   showLabels: boolean;
   isDark: boolean;
   isRunning: boolean;
@@ -102,6 +105,7 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
       placingRotation,
       currentFlow,
       showVoltageColors,
+      showThermal = false,
       showLabels,
       isDark,
       isRunning,
@@ -160,6 +164,7 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
       placingRotation,
       currentFlow,
       showVoltageColors,
+      showThermal,
       showLabels,
       isDark,
       isRunning,
@@ -181,6 +186,7 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
       placingRotation,
       currentFlow,
       showVoltageColors,
+      showThermal,
       showLabels,
       isDark,
       isRunning,
@@ -219,7 +225,27 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
       a.click();
     }, []);
 
-    useImperativeHandle(ref, () => ({ fitToView, exportPng }), [fitToView, exportPng]);
+    const focusComponent = useCallback(
+      (id: string) => {
+        const comp = components.find((c) => c.id === id);
+        if (!comp) return;
+        const cw = canvasSize.width || 900;
+        const ch = canvasSize.height || 500;
+        const nextZoom = Math.max(1.15, zoom);
+        onZoomChange(Number(nextZoom.toFixed(2)));
+        setPan({
+          x: cw / 2 - comp.x * nextZoom,
+          y: ch / 2 - comp.y * nextZoom,
+        });
+      },
+      [components, canvasSize, zoom, onZoomChange]
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({ fitToView, focusComponent, exportPng }),
+      [fitToView, focusComponent, exportPng]
+    );
 
     // Resize observer
     useEffect(() => {
@@ -2012,6 +2038,39 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
           }
         }
 
+        // Build fault severity map for instant visual location markers
+        const faultSeverity = new Map<string, 'error' | 'warning'>();
+        if (st.snapshot) {
+          for (const f of st.snapshot.faults) {
+            if (!f.componentId || f.severity === 'info') continue;
+            const prev = faultSeverity.get(f.componentId);
+            if (!prev || f.severity === 'error') {
+              faultSeverity.set(f.componentId, f.severity);
+            }
+          }
+        }
+
+        // Thermal power dissipation heatmap halos beneath components
+        if (st.showThermal && st.snapshot) {
+          for (const c of st.components) {
+            if (c.type === 'ground') continue;
+            const reading = st.snapshot.components[c.id];
+            if (!reading) continue;
+            const th = getThermalInfo(c.type, reading.power);
+            const radius = 34 + Math.min(26, th.ratio * 20);
+            const grad = ctx.createRadialGradient(c.x, c.y, 4, c.x, c.y, radius);
+            const alpha = Math.min(0.62, 0.16 + th.ratio * 0.34);
+            grad.addColorStop(0, th.css.replace('rgb(', 'rgba(').replace(')', `,${alpha.toFixed(2)})`));
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.save();
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
         // Draw components
         for (const c of st.components) {
           const isSelected = st.selectedKind === 'component' && st.selectedId === c.id;
@@ -2026,6 +2085,55 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
             phaseRef.current,
             st
           );
+
+          if (st.showThermal && st.snapshot && c.type !== 'ground') {
+            const reading = st.snapshot.components[c.id];
+            if (reading) {
+              const th = getThermalInfo(c.type, reading.power);
+              ctx.save();
+              ctx.fillStyle = st.isDark ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)';
+              ctx.strokeStyle = th.css;
+              ctx.lineWidth = 1.2;
+              const txt = `${th.estTempC}°C`;
+              ctx.font = 'bold 9.5px "IBM Plex Mono", monospace';
+              const tw = ctx.measureText(txt).width + 8;
+              ctx.beginPath();
+              ctx.roundRect(c.x - tw / 2, c.y + 26, tw, 14, 4);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = th.ratio >= 0.8 ? '#dc2626' : st.isDark ? '#e2e8f0' : '#0f172a';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(txt, c.x, c.y + 33.5);
+              ctx.restore();
+            }
+          }
+
+          const sev = faultSeverity.get(c.id);
+          if (sev) {
+            const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
+            const col = sev === 'error' ? '#ef4444' : '#f59e0b';
+            ctx.save();
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.2;
+            ctx.globalAlpha = 0.45 + 0.5 * pulse;
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, 30 + pulse * 8, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Solid compact '!' location badge at top-right
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.arc(c.x + 26, c.y - 24, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 11px "IBM Plex Sans", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('!', c.x + 26, c.y - 23.5);
+            ctx.restore();
+          }
         }
 
         // Ghost component while placing
@@ -2276,34 +2384,39 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
       onDropPaletteComponent(type, snapToGrid(w.x), snapToGrid(w.y));
     };
 
-    // Build floating tooltip data for hovered component or wire
+    // Build smart floating probe tooltip following cursor/finger
     let hoverTooltip: React.ReactNode = null;
-    if (hoverInfo && !dragRef.current && toolMode === 'select') {
-      if (hoverInfo.kind === 'component') {
+    if (hoverInfo && !dragRef.current && (toolMode === 'select' || toolMode === 'wire')) {
+      const tipLeft = Math.max(10, Math.min(canvasSize.width - 230, hoverInfo.screenX + 14));
+      const tipTop = Math.max(10, Math.min(canvasSize.height - 64, hoverInfo.screenY - 46));
+      const posStyle: React.CSSProperties = { left: tipLeft, top: tipTop };
+
+      if (hoverInfo.kind === 'component' || hoverInfo.kind === 'pin') {
         const comp = components.find((c) => c.id === hoverInfo.id);
         const r = snapshot?.components[hoverInfo.id];
         if (comp && r && comp.type !== 'ground') {
+          const th = getThermalInfo(comp.type, r.power);
           hoverTooltip = (
-            <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded-lg border border-slate-300/80 bg-white/95 px-3 py-1.5 text-xs shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/95">
-              <span className="font-semibold text-slate-900 dark:text-slate-100">{comp.label}</span>
-              <span className="font-mono tabular-nums text-amber-600 dark:text-amber-400">
-                {formatVoltage(r.voltage)}
-              </span>
-              <span className="font-mono tabular-nums text-cyan-600 dark:text-cyan-400">
-                {formatCurrent(r.current)}
-              </span>
-              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                {formatPower(Math.abs(r.power))}
-              </span>
-              {(comp.type === 'switch' ||
-                comp.type === 'spdt' ||
-                comp.type === 'dpst' ||
-                comp.type === 'logic_in') && (
-                <span className="text-slate-500 dark:text-slate-400">· Click to toggle</span>
-              )}
-              {(comp.type === 'fuse' || comp.type === 'mcb') && comp.isBlown && (
-                <span className="text-rose-500">· Click to reset</span>
-              )}
+            <div
+              style={posStyle}
+              className="pointer-events-none absolute z-10 flex flex-col gap-0.5 rounded-lg border border-slate-300/90 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-md dark:border-slate-700/90 dark:bg-slate-900/95"
+            >
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {hoverInfo.kind === 'pin' ? `${comp.label} Pin` : comp.label}
+                </span>
+                <span className="font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                  {formatVoltage(r.voltage)}
+                </span>
+                <span className="font-mono tabular-nums text-cyan-600 dark:text-cyan-400">
+                  {formatCurrent(r.current)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                <span>{formatPower(Math.abs(r.power))}</span>
+                {showThermal && <span style={{ color: th.css }}>~{th.estTempC}°C</span>}
+                {r.warning && <span className="text-rose-600 dark:text-rose-400">· Fault</span>}
+              </div>
             </div>
           );
         }
@@ -2313,8 +2426,11 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
           const v = snapshot.nodeVoltages[pointKey(wire.x1, wire.y1)] ?? 0;
           const i = snapshot.wireCurrents[wire.id] ?? 0;
           hoverTooltip = (
-            <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded-lg border border-slate-300/80 bg-white/95 px-3 py-1.5 text-xs shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/95">
-              <span className="font-medium text-slate-600 dark:text-slate-300">Node</span>
+            <div
+              style={posStyle}
+              className="pointer-events-none absolute z-10 flex items-center gap-2 rounded-lg border border-slate-300/90 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-md dark:border-slate-700/90 dark:bg-slate-900/95"
+            >
+              <span className="font-medium text-slate-600 dark:text-slate-300">Probe</span>
               <span className="font-mono tabular-nums text-amber-600 dark:text-amber-400">
                 {formatVoltage(v)}
               </span>
@@ -2370,6 +2486,14 @@ export const CircuitCanvas = React.forwardRef<CircuitCanvasHandle, CircuitCanvas
             X:{Math.round(mouseWorld.x)} Y:{Math.round(mouseWorld.y)}
           </span>
         </div>
+
+        {showThermal && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-1.5 rounded-md border border-slate-300/80 bg-white/92 px-2 py-1 font-mono text-[10px] text-slate-600 shadow-xs sm:bottom-3 sm:left-3 dark:border-slate-700 dark:bg-slate-900/92 dark:text-slate-300">
+            <span>25°C</span>
+            <span className="h-2 w-16 rounded-full bg-gradient-to-r from-sky-400 via-emerald-500 via-amber-500 to-rose-500" />
+            <span>120°C+</span>
+          </div>
+        )}
 
         {hoverTooltip}
       </div>

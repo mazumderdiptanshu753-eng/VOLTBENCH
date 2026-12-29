@@ -7,10 +7,12 @@ import {
   ChevronDown,
   ChevronRight,
   Eraser,
+  Flame,
   LayoutGrid,
   LineChart,
   Maximize2,
   Moon,
+  MoreHorizontal,
   MousePointer2,
   Pause,
   Play,
@@ -18,6 +20,7 @@ import {
   RotateCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Spline,
   StepForward,
   Sun,
@@ -25,6 +28,7 @@ import {
   Undo2,
   Volume2,
   VolumeX,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut,
@@ -34,6 +38,7 @@ import { CircuitCanvas, type CircuitCanvasHandle } from './components/CircuitCan
 import { InspectorPanel } from './components/InspectorPanel';
 import { AnalysisModal } from './components/AnalysisModal';
 import { GuideModal, LabReportModal, PresetsModal, SavedModal } from './components/Modals';
+import { SmartStudioModal } from './components/SmartStudioModal';
 import { Oscilloscope } from './components/Oscilloscope';
 import { SymbolSvg } from './components/SymbolSvg';
 import { WelcomeScreen } from './components/WelcomeScreen';
@@ -44,6 +49,15 @@ import {
 } from './data/catalog';
 import { formatPower } from './engine/format';
 import { createComponentId, getNextLabel } from './engine/geometry';
+import {
+  autoArrangeCircuit,
+  cleanWireRouting,
+  computeFaultFixes,
+  createBlockFromCircuit,
+  instantiateBlock,
+  type FaultFix,
+  type SavedBlock,
+} from './engine/smart';
 import { checkCircuitComplete, SolverState, stepCircuitSimulation } from './engine/solver';
 import type {
   CircuitComponent,
@@ -62,6 +76,7 @@ import type {
 
 const DRAFT_KEY = 'voltbench_draft_v2';
 const SAVED_KEY = 'voltbench_saved_v1';
+const BLOCKS_KEY = 'voltbench_blocks_v1';
 const THEME_KEY = 'voltbench_theme_v2';
 
 function cloneCircuit(data: CircuitData): CircuitData {
@@ -97,6 +112,17 @@ function loadSavedCircuits(): SavedCircuit[] {
   }
 }
 
+function loadSavedBlocks(): SavedBlock[] {
+  try {
+    const raw = localStorage.getItem(BLOCKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [circuit, setCircuit] = useState<CircuitData>(loadInitialCircuit);
   const [history, setHistory] = useState<CircuitData[]>([]);
@@ -123,6 +149,8 @@ export default function App() {
 
   const [currentFlow, setCurrentFlow] = useState<CurrentFlowMode>('conventional');
   const [showVoltageColors, setShowVoltageColors] = useState(true);
+  const [showThermal, setShowThermal] = useState(false);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -133,11 +161,15 @@ export default function App() {
     return stored ? stored === 'dark' : false;
   });
 
-  const [activeModal, setActiveModal] = useState<'presets' | 'saved' | 'guide' | 'report' | 'analysis' | null>(null);
+  const [activeModal, setActiveModal] = useState<'presets' | 'saved' | 'guide' | 'report' | 'analysis' | 'smart' | null>(null);
+  const [smartTab, setSmartTab] = useState<'fix' | 'challenges' | 'blocks'>('fix');
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'parts' | 'inspector'>('none');
   const [showWelcome, setShowWelcome] = useState(true);
+  const [hideQuickStart, setHideQuickStart] = useState(false);
   const handleWelcomeDone = useCallback(() => setShowWelcome(false), []);
+  const [focusTarget, setFocusTarget] = useState<{ id: string; tick: number } | null>(null);
   const [savedCircuits, setSavedCircuits] = useState<SavedCircuit[]>(loadSavedCircuits);
+  const [savedBlocks, setSavedBlocks] = useState<SavedBlock[]>(loadSavedBlocks);
   const [toast, setToast] = useState<string | null>(null);
 
   const canvasRef = useRef<CircuitCanvasHandle | null>(null);
@@ -194,6 +226,19 @@ export default function App() {
     setIsRunning(true);
   }, [showToast]);
 
+  const handleFocusComponent = useCallback(
+    (id: string) => {
+      setSelectedKind('component');
+      setSelectedId(id);
+      setMobileDrawer('none');
+      setFocusTarget((prev) => ({ id, tick: (prev?.tick ?? 0) + 1 }));
+      window.setTimeout(() => canvasRef.current?.focusComponent(id), 40);
+      const comp = circuitRef.current.components.find((c) => c.id === id);
+      if (comp) showToast(`Located fault at ${comp.label}`);
+    },
+    [showToast]
+  );
+
   // Sync Tailwind v4 dark class
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -220,6 +265,15 @@ export default function App() {
       // ignore
     }
   }, [savedCircuits]);
+
+  // Persist reusable blocks
+  useEffect(() => {
+    try {
+      localStorage.setItem(BLOCKS_KEY, JSON.stringify(savedBlocks));
+    } catch {
+      // ignore
+    }
+  }, [savedBlocks]);
 
   const commitChange = useCallback(
     (updater: (prev: CircuitData) => CircuitData, pushUndo = true) => {
@@ -849,6 +903,68 @@ export default function App() {
     [snapshot]
   );
   const hasErrorFault = alertFaults.some((f) => f.severity === 'error');
+  const faultFixes = useMemo(() => computeFaultFixes(circuit, snapshot), [circuit, snapshot]);
+
+  const handleApplyFix = useCallback(
+    (fix: FaultFix) => {
+      commitChange((prev) => fix.apply(prev));
+      showToast(`Applied fix: ${fix.title}`);
+    },
+    [commitChange, showToast]
+  );
+
+  const handleApplyAllFixes = useCallback(() => {
+    if (faultFixes.length === 0) return;
+    commitChange((prev) => {
+      let next = prev;
+      for (const fx of faultFixes) next = fx.apply(next);
+      return next;
+    });
+    showToast(`Applied ${faultFixes.length} auto-repair${faultFixes.length > 1 ? 's' : ''}`);
+  }, [faultFixes, commitChange, showToast]);
+
+  const handleAutoArrange = useCallback(() => {
+    if (circuitRef.current.components.length === 0) return;
+    commitChange((prev) => autoArrangeCircuit(prev));
+    window.setTimeout(() => canvasRef.current?.fitToView(), 60);
+    showToast('Circuit auto-arranged cleanly');
+  }, [commitChange, showToast]);
+
+  const handleCleanWires = useCallback(() => {
+    if (circuitRef.current.wires.length === 0) return;
+    commitChange((prev) => cleanWireRouting(prev));
+    showToast('Wires cleaned to 90° orthogonal paths');
+  }, [commitChange, showToast]);
+
+  const handleSaveBlock = useCallback(
+    (name: string) => {
+      const blk = createBlockFromCircuit(name, circuitRef.current);
+      if (!blk) return;
+      setSavedBlocks((prev) => [blk, ...prev]);
+      showToast(`Saved block "${blk.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleInsertBlock = useCallback(
+    (block: SavedBlock) => {
+      commitChange((prev) => instantiateBlock(block, prev));
+      window.setTimeout(() => canvasRef.current?.fitToView(), 60);
+      showToast(`Inserted block "${block.name}"`);
+    },
+    [commitChange, showToast]
+  );
+
+  const handleDeleteBlock = useCallback((id: string) => {
+    setSavedBlocks((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const openSmartStudio = useCallback((tab: 'fix' | 'challenges' | 'blocks') => {
+    setSmartTab(tab);
+    setActiveModal('smart');
+    setMobileDrawer('none');
+    setDisplayMenuOpen(false);
+  }, []);
 
   return (
     <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0b0f17] dark:text-slate-100">
@@ -860,8 +976,8 @@ export default function App() {
         onChange={onFileSelected}
       />
 
-      {/* Responsive Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:gap-6 sm:px-5 dark:border-slate-800 dark:bg-[#0e131e]">
+      {/* Clean Organized Top Bar */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200/90 bg-white px-3 sm:gap-4 sm:px-5 dark:border-slate-800 dark:bg-[#0d121d]">
         {/* Brand Zone */}
         <button
           type="button"
@@ -869,77 +985,115 @@ export default function App() {
             setActiveModal(null);
             setMobileDrawer('none');
           }}
-          className="shrink-0 text-sm font-semibold tracking-tight text-slate-900 sm:text-base dark:text-white whitespace-nowrap"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap"
         >
-          VoltBench
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-600 text-xs font-bold text-white shadow-xs">
+            V
+          </span>
+          <span className="text-sm font-semibold tracking-tight text-slate-900 sm:text-[15px] dark:text-white">
+            VoltBench
+          </span>
         </button>
 
-        {/* Nav Zone */}
-        <nav className="no-scrollbar flex min-w-0 items-center gap-3 overflow-x-auto text-[11px] font-medium text-slate-600 sm:gap-6 sm:text-xs dark:text-slate-300">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveModal(null);
-              setMobileDrawer('none');
-            }}
-            className={`hidden whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 sm:inline dark:hover:text-white ${
-              activeModal === null ? 'text-cyan-600 dark:text-cyan-400' : ''
-            }`}
-          >
-            Workbench
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('presets')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white ${
-              activeModal === 'presets' ? 'text-cyan-600 dark:text-cyan-400' : ''
-            }`}
-          >
-            Presets
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('saved')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white ${
-              activeModal === 'saved' ? 'text-cyan-600 dark:text-cyan-400' : ''
-            }`}
-          >
-            Saved
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('guide')}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white ${
-              activeModal === 'guide' ? 'text-cyan-600 dark:text-cyan-400' : ''
-            }`}
-          >
-            Guide
-          </button>
+        {/* Centered Segmented Navigation */}
+        <nav className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-slate-100/90 p-1 text-[11px] font-medium text-slate-600 sm:text-xs dark:bg-slate-800/80 dark:text-slate-300">
+          {(
+            [
+              ['workbench', 'Workbench', activeModal === null, () => { setActiveModal(null); setMobileDrawer('none'); }],
+              ['presets', 'Presets', activeModal === 'presets', () => setActiveModal('presets')],
+              ['saved', 'Saved', activeModal === 'saved', () => setActiveModal('saved')],
+              ['challenges', 'Challenges', activeModal === 'smart' && smartTab === 'challenges', () => openSmartStudio('challenges')],
+              ['report', 'BOM & Report', activeModal === 'report', () => setActiveModal('report')],
+              ['guide', 'Guide', activeModal === 'guide', () => setActiveModal('guide')],
+            ] as const
+          ).map(([key, label, isActive, onClick]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={onClick}
+              className={`shrink-0 rounded-md px-2.5 py-1 whitespace-nowrap transition-colors sm:px-3 ${
+                key === 'workbench' || key === 'report' ? 'hidden md:inline-flex' : 'inline-flex'
+              } ${
+                isActive
+                  ? 'bg-white font-semibold text-cyan-700 shadow-xs dark:bg-slate-700 dark:text-cyan-300'
+                  : 'hover:bg-white/60 hover:text-slate-900 dark:hover:bg-slate-700/60 dark:hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </nav>
 
-        {/* Primary Action Zone */}
-        <button
-          type="button"
-          onClick={handleToggleRun}
-          aria-disabled={!circuitStatus.ready && !isRunning}
-          title={
-            isRunning
-              ? 'Pause simulation (Space)'
-              : circuitStatus.ready
-              ? 'Run simulation (Space)'
-              : circuitStatus.reason
-          }
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors sm:px-3.5 sm:text-xs whitespace-nowrap ${
-            isRunning
-              ? 'bg-amber-600 hover:bg-amber-500'
-              : circuitStatus.ready
-              ? 'bg-cyan-600 hover:bg-cyan-500'
-              : 'cursor-not-allowed bg-slate-400 hover:bg-slate-400 dark:bg-slate-700 dark:hover:bg-slate-700'
-          }`}
-        >
-          {isRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-          {isRunning ? 'Pause' : 'Run'}
-        </button>
+        {/* Right Primary Controls */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {snapshot && circuit.components.length > 0 && (
+            <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 md:flex dark:border-slate-700 dark:bg-slate-900">
+              <span
+                title="Total active source power"
+                className="font-mono text-[11px] font-semibold tabular-nums text-amber-700 dark:text-amber-400"
+              >
+                {formatPower(snapshot.totalPower)}
+              </span>
+              {alertFaults.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstCompId = alertFaults.find((f) => f.componentId)?.componentId;
+                    if (firstCompId) {
+                      handleFocusComponent(firstCompId);
+                    } else {
+                      setSelectedId(null);
+                      setSelectedKind(null);
+                      setMobileDrawer('inspector');
+                    }
+                  }}
+                  title="Jump to fault location"
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                    hasErrorFault
+                      ? 'bg-rose-500/15 text-rose-700 hover:bg-rose-500/25 dark:text-rose-300'
+                      : 'bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300'
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  {alertFaults.length}
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsDark((d) => !d)}
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle theme"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleRun}
+            aria-disabled={!circuitStatus.ready && !isRunning}
+            title={
+              isRunning
+                ? 'Pause simulation (Space)'
+                : circuitStatus.ready
+                ? 'Run simulation (Space)'
+                : circuitStatus.reason
+            }
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[11px] font-semibold text-white shadow-xs transition-colors sm:px-4 sm:text-xs whitespace-nowrap ${
+              isRunning
+                ? 'bg-amber-600 hover:bg-amber-500'
+                : circuitStatus.ready
+                ? 'bg-cyan-600 hover:bg-cyan-500'
+                : 'cursor-not-allowed bg-slate-400 hover:bg-slate-400 dark:bg-slate-700 dark:hover:bg-slate-700'
+            }`}
+          >
+            {isRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {isRunning ? 'Pause' : 'Run'}
+          </button>
+        </div>
       </header>
 
       {/* Main Split Console (Mobile slide-over drawers + Desktop docked sidebars) */}
@@ -960,37 +1114,50 @@ export default function App() {
             mobileDrawer === 'parts'
               ? 'fixed inset-y-0 left-0 z-40 flex w-[min(86vw,296px)] shadow-2xl'
               : 'hidden'
-          } h-full shrink-0 flex-col border-r border-slate-200 bg-white lg:static lg:z-auto lg:flex lg:w-[232px] lg:shadow-none dark:border-slate-800 dark:bg-[#0e131e]`}
+          } h-full shrink-0 flex-col border-r border-slate-200/90 bg-white lg:static lg:z-auto lg:flex lg:w-[244px] lg:shadow-none dark:border-slate-800 dark:bg-[#0d121d]`}
         >
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-3 lg:hidden dark:border-slate-800">
-            <span className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Component Library
-            </span>
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200/80 px-3.5 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                Parts Library
+              </span>
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                {Object.keys(COMPONENT_CATALOG).length}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setMobileDrawer('none')}
               aria-label="Close components"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="border-b border-slate-200 p-2.5 dark:border-slate-800">
+          <div className="border-b border-slate-200/80 p-3 dark:border-slate-800">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search components..."
+                placeholder="Find resistor, LED, gate..."
                 value={paletteQuery}
                 onChange={(e) => setPaletteQuery(e.target.value)}
-                className="w-full rounded-md border border-slate-200 bg-slate-50 py-1.5 pr-2.5 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none dark:border-slate-700 dark:bg-[#0b0f17] dark:text-slate-100"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0b0f17] dark:text-slate-100 dark:focus:bg-[#0b0f17]"
               />
+              {paletteQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPaletteQuery('')}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
-            <div className="mt-2 flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              <span className="font-mono tabular-nums">
-                {Object.keys(COMPONENT_CATALOG).length} parts
-              </span>
-              {!paletteQuery.trim() && (
+            {!paletteQuery.trim() && (
+              <div className="mt-2 flex items-center justify-between px-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                <span>Tap or drag onto board</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1003,19 +1170,19 @@ export default function App() {
                       setCollapsedCategories(next);
                     }
                   }}
-                  className="font-medium text-cyan-600 hover:text-cyan-500 dark:text-cyan-400"
+                  className="font-semibold text-cyan-600 hover:text-cyan-500 dark:text-cyan-400"
                 >
                   {PALETTE_CATEGORIES.every((c) => collapsedCategories[c])
                     ? 'Expand all'
                     : 'Collapse all'}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
-          <div className="lab-scroll flex-1 overflow-y-auto px-2 py-2">
+          <div className="lab-scroll flex-1 overflow-y-auto px-2.5 py-2.5">
             {filteredPaletteByCategory.length === 0 ? (
-              <div className="px-2 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="px-2 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 No matching components
               </div>
             ) : (
@@ -1023,7 +1190,7 @@ export default function App() {
                 const isSearching = paletteQuery.trim().length > 0;
                 const isCollapsed = !isSearching && Boolean(collapsedCategories[group.category]);
                 return (
-                  <div key={group.category} className="mb-2">
+                  <div key={group.category} className="mb-2.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -1032,9 +1199,9 @@ export default function App() {
                           [group.category]: !prev[group.category],
                         }))
                       }
-                      className="flex w-full items-center justify-between rounded px-1.5 py-1.5 text-left text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/60 dark:hover:text-white"
+                      className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-left text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/60"
                     >
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1.5">
                         {isCollapsed ? (
                           <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                         ) : (
@@ -1047,7 +1214,7 @@ export default function App() {
                       </span>
                     </button>
                     {!isCollapsed && (
-                      <div className="mt-1 grid grid-cols-2 gap-1">
+                      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                         {group.items.map((item) => {
                           const active = toolMode === 'place' && placingType === item.type;
                           return (
@@ -1071,10 +1238,10 @@ export default function App() {
                                 }
                               }}
                               title={item.description}
-                              className={`flex flex-col items-center gap-1 rounded-md border px-1.5 py-2 text-center transition-colors ${
+                              className={`flex flex-col items-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-all ${
                                 active
-                                  ? 'border-cyan-500 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300'
-                                  : 'border-transparent bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:bg-[#0b0f17]/70 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800/70'
+                                  ? 'border-cyan-500 bg-cyan-500/12 text-cyan-800 shadow-xs ring-1 ring-cyan-500/30 dark:text-cyan-300'
+                                  : 'border-slate-200/75 bg-slate-50/60 text-slate-700 hover:border-cyan-400/70 hover:bg-white hover:shadow-xs dark:border-slate-800 dark:bg-[#0b0f17]/80 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800/80'
                               }`}
                             >
                               <SymbolSvg type={item.type} className="h-5 w-9" />
@@ -1095,10 +1262,10 @@ export default function App() {
 
         {/* Center Viewport (Toolbar + Canvas + Oscilloscope) */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Canvas Workspace Toolbar */}
-          <div className="no-scrollbar flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2.5 sm:px-3 dark:border-slate-800 dark:bg-[#0b0f17]">
+          {/* Clean, Airy Canvas Workspace Toolbar */}
+          <div className="no-scrollbar flex h-11 shrink-0 items-center justify-between gap-3 overflow-x-auto border-b border-slate-200/90 bg-slate-50/90 px-3 dark:border-slate-800 dark:bg-[#0b0f17]">
             {/* Left tools */}
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
               {/* 3D / 2D View Switch */}
               <div className="flex items-center rounded-md bg-slate-200/80 p-0.5 dark:bg-slate-800">
                 <button
@@ -1225,176 +1392,254 @@ export default function App() {
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
 
-              <span className="mx-1 h-4 w-px bg-slate-300 dark:bg-slate-700" />
-
-              {/* Simulation speed & single step */}
-              <select
-                value={simSpeed}
-                onChange={(e) => setSimSpeed(Number(e.target.value))}
-                title="Simulation speed multiplier"
-                aria-label="Simulation speed"
-                className="h-7 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] tabular-nums text-slate-700 focus:border-cyan-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <option value={0.1}>0.1×</option>
-                <option value={0.25}>0.25×</option>
-                <option value={0.5}>0.5×</option>
-                <option value={1}>1×</option>
-                <option value={2}>2×</option>
-                <option value={4}>4×</option>
-              </select>
+              <span className="mx-0.5 hidden h-4 w-px bg-slate-300 sm:inline-block dark:bg-slate-700" />
               <button
                 type="button"
-                onClick={handleStepOnce}
-                title="Single-step simulation (S)"
-                className="inline-flex h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                onClick={() => setShowThermal((t) => !t)}
+                title="Toggle live Thermal / Power Heatmap (2D & 3D)"
+                className={`inline-flex h-7 items-center gap-1 rounded px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  showThermal
+                    ? 'bg-orange-500/15 text-orange-700 ring-1 ring-orange-500/40 dark:text-orange-300'
+                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
               >
-                <StepForward className="h-3.5 w-3.5" />
-                Step
+                <Flame className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Thermal</span>
               </button>
-              <span className="mx-0.5 h-4 w-px bg-slate-300 dark:bg-slate-700" />
+              <button
+                type="button"
+                onClick={handleAutoArrange}
+                disabled={circuit.components.length === 0}
+                title="Auto-arrange schematic layout & clean wires"
+                className="inline-flex h-7 items-center gap-1 rounded px-2 text-[11px] font-medium text-slate-600 whitespace-nowrap transition-colors hover:bg-slate-200 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Arrange</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveModal('analysis')}
-                title="Engineering Analysis Studio (DC Sweep, AC Bode, Transient, Node Matrix, MATLAB .m)"
+                title="Engineering Analysis Studio (DC Sweep, AC Bode, Transient, Compare/Tolerance, Node Matrix, MATLAB .m)"
                 className="inline-flex h-7 items-center gap-1 rounded border border-cyan-500/35 bg-cyan-500/10 px-2 text-[11px] font-semibold text-cyan-800 transition-colors hover:bg-cyan-500/20 dark:border-cyan-500/40 dark:text-cyan-300 whitespace-nowrap"
               >
                 <LineChart className="h-3.5 w-3.5" />
                 Analysis
               </button>
+              <button
+                type="button"
+                onClick={() => openSmartStudio(faultFixes.length > 0 ? 'fix' : 'challenges')}
+                title="Smart Assistant (Auto-Fix, Learning Challenges, Reusable Blocks)"
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  faultFixes.length > 0
+                    ? 'border-rose-500/45 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Smart</span>
+                {faultFixes.length > 0 && (
+                  <span className="ml-0.5 rounded bg-rose-600 px-1 font-mono text-[10px] text-white">
+                    {faultFixes.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             {/* Right visual & view controls */}
             <div className="flex shrink-0 items-center gap-1.5">
-              {/* Live power & fault diagnostics summary (desktop) */}
-              {snapshot && circuit.components.length > 0 && (
-                <div className="hidden items-center gap-1.5 md:flex">
-                  <span
-                    title="Total active source power"
-                    className="font-mono text-[11px] tabular-nums text-amber-700 dark:text-amber-400"
-                  >
-                    {formatPower(snapshot.totalPower)}
-                  </span>
-                  {alertFaults.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(null);
-                        setSelectedKind(null);
-                        setMobileDrawer('inspector');
-                      }}
-                      title="View circuit diagnostics"
-                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                        hasErrorFault
-                          ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
-                          : 'border-amber-500/40 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
-                      }`}
-                    >
-                      <AlertTriangle className="h-3 w-3" />
-                      {alertFaults.length}
-                    </button>
-                  )}
-                  <span className="mx-0.5 h-4 w-px bg-slate-300 dark:bg-slate-700" />
-                </div>
-              )}
-
-              {/* Current flow mode */}
-              <div className="flex items-center rounded-md bg-slate-200/70 p-0.5 text-[11px] dark:bg-slate-800/80">
-                {(
-                  [
-                    ['conventional', 'Conv I'],
-                    ['electron', 'e⁻'],
-                    ['off', 'Off'],
-                  ] as Array<[CurrentFlowMode, string]>
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setCurrentFlow(mode)}
-                    title="Current flow particle direction"
-                    className={`rounded px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
-                      currentFlow === mode
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
+              {/* Clean Display & More Options Dropdown (keeps EVERY option accessible) */}
               <button
                 type="button"
-                onClick={() => setShowVoltageColors((v) => !v)}
-                className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  showVoltageColors
-                    ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800'
-                }`}
-                title="Toggle wire voltage color coding"
-              >
-                Voltage
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSoundEnabled((s) => !s)}
-                title={soundEnabled ? 'Mute buzzer sound' : 'Enable buzzer sound'}
-                className={`inline-flex h-7 w-7 items-center justify-center rounded transition-colors ${
-                  soundEnabled
-                    ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-800'
+                onClick={() => setDisplayMenuOpen((o) => !o)}
+                title="Display, simulation & view options"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  displayMenuOpen
+                    ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                    : 'border-slate-300/80 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
-                {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              </button>
-
-              <span className="mx-0.5 h-4 w-px bg-slate-300 dark:bg-slate-700" />
-
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
-                title="Zoom Out"
-                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-              <span className="w-10 text-center font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.15).toFixed(2))))}
-                title="Zoom In"
-                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => canvasRef.current?.fitToView()}
-                title="Fit Circuit to View"
-                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => canvasRef.current?.exportPng()}
-                title="Download Schematic PNG"
-                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <Camera className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsDark((d) => !d)}
-                title={isDark ? 'Switch to Light Drafting Mode' : 'Switch to Dark Lab Mode'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                <MoreHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Options</span>
               </button>
             </div>
           </div>
+
+          {/* Popover Menu rendered cleanly below toolbar (outside overflow-x-auto) */}
+          {displayMenuOpen && (
+            <div className="relative z-40">
+              <div
+                className="fixed inset-0"
+                onClick={() => setDisplayMenuOpen(false)}
+              />
+              <div className="absolute top-1 right-2.5 w-64 rounded-xl border border-slate-200 bg-white p-3 shadow-xl sm:right-3 dark:border-slate-700 dark:bg-[#111827]">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  <span>Display &amp; Sim Options</span>
+                  <button
+                    type="button"
+                    onClick={() => setDisplayMenuOpen(false)}
+                    className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Current Flow */}
+                <div className="mb-2.5">
+                  <div className="mb-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    Current Flow Direction
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800">
+                    {(
+                      [
+                        ['conventional', 'Conv I'],
+                        ['electron', 'e⁻'],
+                        ['off', 'Off'],
+                      ] as Array<[CurrentFlowMode, string]>
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setCurrentFlow(mode)}
+                        className={`rounded py-1 font-medium transition-colors ${
+                          currentFlow === mode
+                            ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                            : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Toggles */}
+                <div className="mb-2.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowVoltageColors((v) => !v)}
+                    className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      showVoltageColors
+                        ? 'border-cyan-500/40 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Voltage Colors
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowThermal((t) => !t)}
+                    className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      showThermal
+                        ? 'border-orange-500/40 bg-orange-500/12 text-orange-700 dark:text-orange-300'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Thermal Map
+                  </button>
+                </div>
+
+                {/* Sim speed & Step */}
+                <div className="mb-2.5 flex items-center gap-1.5">
+                  <select
+                    value={simSpeed}
+                    onChange={(e) => setSimSpeed(Number(e.target.value))}
+                    aria-label="Simulation speed"
+                    className="h-8 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <option value={0.1}>Speed 0.1×</option>
+                    <option value={0.25}>Speed 0.25×</option>
+                    <option value={0.5}>Speed 0.5×</option>
+                    <option value={1}>Speed 1×</option>
+                    <option value={2}>Speed 2×</option>
+                    <option value={4}>Speed 4×</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleStepOnce();
+                      setDisplayMenuOpen(false);
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <StepForward className="h-3.5 w-3.5" />
+                    Step
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((s) => !s)}
+                    title={soundEnabled ? 'Mute buzzer sound' : 'Enable buzzer sound'}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${
+                      soundEnabled
+                        ? 'border-cyan-500/40 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+
+                {/* Zoom Controls */}
+                <div className="mb-2.5 flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800"
+                    title="Zoom Out"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-200">
+                    {Math.round(zoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.15).toFixed(2))))}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800"
+                    title="Zoom In"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      canvasRef.current?.fitToView();
+                      setDisplayMenuOpen(false);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded px-2 text-[11px] font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
+                    title="Fit Circuit to View"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    Fit
+                  </button>
+                </div>
+
+                {/* Quick Utility Actions */}
+                <div className="grid grid-cols-2 gap-1.5 border-t border-slate-200 pt-2 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCleanWires();
+                      setDisplayMenuOpen(false);
+                    }}
+                    className="rounded-md border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Clean Wires
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      canvasRef.current?.exportPng();
+                      setDisplayMenuOpen(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Camera className="h-3 w-3" />
+                    Export PNG
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Interactive 3D Lab / 2D Schematic Canvas */}
           <main className="relative min-h-0 flex-1 overflow-hidden">
@@ -1412,6 +1657,7 @@ export default function App() {
                 placingRotation={placingRotation}
                 currentFlow={currentFlow}
                 showVoltageColors={showVoltageColors}
+                showThermal={showThermal}
                 isDark={isDark}
                 isRunning={isRunning}
                 onSelect={(kind, id) => {
@@ -1423,6 +1669,7 @@ export default function App() {
                 onDeleteElement={handleDeleteElement}
                 onToggleSwitch={handleToggleSwitch}
                 onResetFuse={handleResetFuse}
+                focusTarget={focusTarget}
               />
               )
             ) : (
@@ -1438,6 +1685,7 @@ export default function App() {
                 placingRotation={placingRotation}
                 currentFlow={currentFlow}
                 showVoltageColors={showVoltageColors}
+                showThermal={showThermal}
                 showLabels={true}
                 isDark={isDark}
                 isRunning={isRunning}
@@ -1460,18 +1708,52 @@ export default function App() {
 
             {circuit.components.length === 0 &&
               circuit.wires.length === 0 &&
-              toolMode !== 'place' && (
-                <div className="pointer-events-none absolute top-3 left-1/2 max-w-[92vw] -translate-x-1/2 sm:top-4">
-                  <p className="rounded-md bg-white/92 px-3 py-1.5 text-center text-[11px] font-medium text-slate-600 shadow-xs ring-1 ring-slate-200 sm:text-xs sm:whitespace-nowrap dark:bg-slate-900/92 dark:text-slate-300 dark:ring-slate-700">
-                    <span className="hidden lg:inline">
-                      {viewMode === '3d'
-                        ? 'Pick a part on the left, place it on the 3D board, and press W to wire pins live'
-                        : 'Select or drag a component from the left panel to start building'}
-                    </span>
-                    <span className="lg:hidden">
-                      Tap <span className="font-semibold text-cyan-700 dark:text-cyan-400">Parts</span> below to place components &amp; wire live
-                    </span>
-                  </p>
+              toolMode !== 'place' &&
+              !hideQuickStart && (
+                <div className="absolute top-3 left-1/2 z-10 w-[min(92vw,420px)] -translate-x-1/2 rounded-xl border border-slate-200 bg-white/96 p-3.5 shadow-lg sm:top-4 dark:border-slate-700 dark:bg-slate-900/96">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                        Ready to build your circuit
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        1. Pick a part · 2. Wire pins (W) · 3. Press Run
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHideQuickStart(true)}
+                      aria-label="Hide quick start card"
+                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal('presets')}
+                      className="rounded-md bg-cyan-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-cyan-500"
+                    >
+                      Load a Preset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSmartStudio('challenges')}
+                      className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                    >
+                      Start Challenge
+                    </button>
+                    {savedBlocks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openSmartStudio('blocks')}
+                        className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        Insert Block
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1535,6 +1817,11 @@ export default function App() {
               setMobileDrawer('none');
               setActiveModal('analysis');
             }}
+            onOpenSmartModal={openSmartStudio}
+            onAutoArrange={handleAutoArrange}
+            fixes={faultFixes}
+            onApplyFix={handleApplyFix}
+            onFocusComponent={handleFocusComponent}
             onExportJson={handleExportJson}
             onImportJson={handleImportJson}
             onClose={() => setMobileDrawer('none')}
@@ -1661,6 +1948,22 @@ export default function App() {
           circuit={circuit}
           snapshot={snapshot}
           isDark={isDark}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'smart' && (
+        <SmartStudioModal
+          initialTab={smartTab}
+          circuit={circuit}
+          snapshot={snapshot}
+          fixes={faultFixes}
+          blocks={savedBlocks}
+          onApplyFix={handleApplyFix}
+          onApplyAllFixes={handleApplyAllFixes}
+          onFocusComponent={handleFocusComponent}
+          onSaveBlock={handleSaveBlock}
+          onInsertBlock={handleInsertBlock}
+          onDeleteBlock={handleDeleteBlock}
           onClose={() => setActiveModal(null)}
         />
       )}

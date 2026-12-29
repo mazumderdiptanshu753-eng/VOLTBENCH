@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, FolderOpen, Save, Trash2, X } from 'lucide-react';
+import { Check, Copy, Download, FolderOpen, Printer, Save, Trash2, X } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../data/presets';
 import {
   buildBomRows,
@@ -8,6 +8,7 @@ import {
   downloadTextFile,
   generateSpiceNetlist,
 } from '../engine/netlist';
+import { estimateComponentCostUsd, formatCost } from '../engine/smart';
 import type {
   CircuitData,
   CircuitPreset,
@@ -312,9 +313,26 @@ interface LabReportModalProps {
 
 export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalProps) {
   const [tab, setTab] = useState<'bom' | 'netlist' | 'readings'>('bom');
+  const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
   const [copied, setCopied] = useState(false);
 
   const bomRows = useMemo(() => buildBomRows(circuit.components), [circuit.components]);
+  const bomUnitCosts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of circuit.components) {
+      if (c.type === 'ground') continue;
+      for (const r of bomRows) {
+        if (r.labels.includes(c.label)) {
+          map.set(r.key, estimateComponentCostUsd(c.type));
+        }
+      }
+    }
+    return map;
+  }, [circuit.components, bomRows]);
+  const bomTotalUsd = useMemo(
+    () => bomRows.reduce((sum, r) => sum + (bomUnitCosts.get(r.key) ?? 0) * r.qty, 0),
+    [bomRows, bomUnitCosts]
+  );
   const netlist = useMemo(() => generateSpiceNetlist(circuit, snapshot), [circuit, snapshot]);
   const readings = useMemo(() => buildReadingsRows(circuit, snapshot), [circuit, snapshot]);
 
@@ -326,10 +344,22 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
   };
 
   const handleExportBomCsv = () => {
-    const lines = ['Component,Category,Value,Quantity,Designators'];
+    const lines = [`Component,Category,Value,Quantity,Est_Unit_${currency},Est_Total_${currency},Designators`];
     for (const r of bomRows) {
+      const unitUsd = bomUnitCosts.get(r.key) ?? 0;
+      const mult = currency === 'INR' ? 84 : 1;
       lines.push(
-        [r.name, r.category, r.valueText, r.qty, r.labels.join(' ')].map(csvEscape).join(',')
+        [
+          r.name,
+          r.category,
+          r.valueText,
+          r.qty,
+          (unitUsd * mult).toFixed(2),
+          (unitUsd * r.qty * mult).toFixed(2),
+          r.labels.join(' '),
+        ]
+          .map(csvEscape)
+          .join(',')
       );
     }
     downloadTextFile('voltbench-bom.csv', lines.join('\n'), 'text/csv;charset=utf-8');
@@ -409,15 +439,41 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
 
           <div className="flex items-center gap-2">
             {tab === 'bom' && (
-              <button
-                type="button"
-                onClick={handleExportBomCsv}
-                disabled={bomRows.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
+              <>
+                <div className="flex items-center rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800">
+                  {(['INR', 'USD'] as const).map((cur) => (
+                    <button
+                      key={cur}
+                      type="button"
+                      onClick={() => setCurrency(cur)}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        currency === cur
+                          ? 'bg-white text-cyan-700 shadow-xs dark:bg-slate-700 dark:text-cyan-300'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {cur === 'INR' ? '₹' : '$'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportBomCsv}
+                  disabled={bomRows.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+              </>
             )}
             {tab === 'readings' && (
               <button
@@ -465,23 +521,40 @@ export function LabReportModal({ circuit, snapshot, onClose }: LabReportModalPro
                 <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:text-slate-400">
                   <tr>
                     <th className="pb-2 pr-3">Component</th>
-                    <th className="pb-2 pr-3">Category</th>
                     <th className="pb-2 pr-3">Value</th>
                     <th className="pb-2 pr-3 text-right">Qty</th>
+                    <th className="pb-2 pr-3 text-right">Est. Cost</th>
                     <th className="pb-2">Designators</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {bomRows.map((row) => (
-                    <tr key={row.key}>
-                      <td className="py-2 pr-3 font-medium text-slate-900 dark:text-slate-100">{row.name}</td>
-                      <td className="py-2 pr-3 text-slate-500 dark:text-slate-400">{row.category}</td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">{row.valueText}</td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums font-semibold text-cyan-600 dark:text-cyan-400">{row.qty}</td>
-                      <td className="py-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">{row.labels.join(', ')}</td>
-                    </tr>
-                  ))}
+                  {bomRows.map((row) => {
+                    const rowTotalUsd = (bomUnitCosts.get(row.key) ?? 0) * row.qty;
+                    return (
+                      <tr key={row.key}>
+                        <td className="py-2 pr-3 font-medium text-slate-900 dark:text-slate-100">
+                          {row.name}
+                          <div className="text-[10px] font-normal text-slate-400">{row.category}</div>
+                        </td>
+                        <td className="py-2 pr-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">{row.valueText}</td>
+                        <td className="py-2 pr-3 text-right font-mono tabular-nums font-semibold text-cyan-600 dark:text-cyan-400">{row.qty}</td>
+                        <td className="py-2 pr-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{formatCost(rowTotalUsd, currency)}</td>
+                        <td className="py-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">{row.labels.join(', ')}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
+                <tfoot className="border-t border-slate-200 dark:border-slate-700">
+                  <tr>
+                    <td colSpan={3} className="pt-2.5 text-right text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Estimated Total Parts Cost
+                    </td>
+                    <td className="pt-2.5 pr-3 text-right font-mono text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatCost(bomTotalUsd, currency)}
+                    </td>
+                    <td />
+                  </tr>
+                </tfoot>
               </table>
               </div>
             )
